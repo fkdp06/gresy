@@ -1,0 +1,7 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // 2026-12-02: make dispatched/own-work child sessions start in build mode in
+  // this project (implementation work), instead of inheriting the global
+  // default_agent: plan. The user's own sessions elsewhere are unaffected.
+  "default_agent": "build"
+}
