@@ -1,0 +1,37 @@
+{
+  "name": "@gresy/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenVue SPA for gresy — public home page, profile, admin views.",
+  "scripts": {
+    "dev": "vite",
+    "build": "run-p type-check \"build-only {@}\" --",
+    "build-only": "vite build",
+    "preview": "vite preview",
+    "type-check": "vue-tsc --build"
+  },
+  "dependencies": {
+    "@openvue/core": "1.2.0",
+    "@openvue/openicons": "1.2.0",
+    "@openvue/themes": "1.2.0",
+    "openvue": "1.2.0",
+    "pinia": "^4.1.0",
+    "vue": "^3.5.44",
+    "vue-router": "^4.6.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.2",
+    "@unocss/vite": "^66.13.1",
+    "@vitejs/plugin-vue": "^6.0.10",
+    "@vue/tsconfig": "^0.9.1",
+    "npm-run-all2": "^9.0.4",
+    "typescript": "~5.9.0",
+    "unocss": "^66.13.1",
+    "vite": "^8.3.5",
+    "vue-tsc": "^3.3.14"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  }
+}

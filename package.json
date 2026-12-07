@@ -1,0 +1,30 @@
+{
+  "name": "gresy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "From raw docs to refined answers — knowledge source server (server/) + OpenVue UI (ui/).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "server",
+    "ui"
+  ],
+  "scripts": {
+    "build": "npm run build -w @gresy/server",
+    "build:ui": "npm run build -w @gresy/ui",
+    "typecheck": "npm run typecheck -w @gresy/server && npm run type-check -w @gresy/ui",
+    "test": "npm test -w @gresy/server",
+    "test:watch": "npm run test:watch -w @gresy/server",
+    "installer": "node installer/build-installer.mjs",
+    "dev": "npm run dev -w @gresy/server",
+    "dev:ui": "npm run dev -w @gresy/ui"
+  },
+  "allowScripts": {
+    "bcrypt@6.0.0": true,
+    "esbuild@0.27.7": true,
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+        <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32.png" />
+        <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16.png" />
+        <link rel="apple-touch-icon" href="/images/apple-touch-icon.png" />
+        <link rel="manifest" href="/site.webmanifest" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="description" content="gresy — Postgres-backed knowledge source server. From raw docs to refined answers, entirely local, your MCP." />
+        <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8fafc" />
+        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b" />
+        <title>gresy</title>
+        <script>
+            // Apply the stored scheme before first paint (deni pattern): a dark
+            // preference must never flash the light theme while the app boots.
+            (function () {
+                var root = document.documentElement;
+                var scheme = 'light';
+                try {
+                    scheme = JSON.parse(localStorage.getItem('gresy:scheme') || '"light"');
+                } catch (e) {}
+                if (scheme !== 'light') root.classList.add('app-dark');
+            })();
+        </script>
+    </head>
+    <body>
+        <div id="app"></div>
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>

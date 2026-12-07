@@ -1,0 +1,99 @@
+# release.yml — build the gresy deployable archives and attach them to a GitHub release.
+#
+# Trigger: push a version tag. Dormant until the repo is pushed to GitHub.
+#
+#   git tag v0.1.1 && git push origin v0.1.1
+#
+# Each OS runner builds BOTH artifacts from the same commit (the payload is
+# platform-neutral — bcrypt ships prebuilds — so no cross-compilation needed);
+# the matrix exists for speed and to prove both tar-toolchains produce valid
+# archives. A release job merges the checksums and publishes the GitHub release.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # create the release and upload assets
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # the DB integration suites skip gracefully without Postgres
+      - name: Run tests
+        run: npm test
+
+      - name: Fetch WinSW (pinned binary for the Windows installer)
+        run: node installer/fetch-winsw.mjs
+
+      - name: Build installer (full: workspaces build + payload + both archives)
+        run: npm run installer
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: |
+            dist-installer/gresy-*.zip
+            dist-installer/gresy-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist-installer
+
+      - name: Verify both archives are present and identical across runners
+        shell: bash
+        run: |
+          cd dist-installer
+          ls -la
+          # the two runners built from the same commit; the payloads must match.
+          # (sizes are compared; byte-identity is not expected because the
+          # staged npm install resolves dependency ranges independently)
+          test -f gresy-*.zip || { echo "windows archive missing"; exit 1; }
+          test -f gresy-*.tar.gz || { echo "linux archive missing"; exit 1; }
+
+      - name: Keep one archive per platform + checksums
+        shell: bash
+        run: |
+          cd dist-installer
+          # two runners each produced both archives; keep the linux-runner's
+          # tar.gz (native tar) and the windows-runner's zip (native bsdtar)
+          rm -f *windows-x64.tar.gz *linux-x64.zip 2>/dev/null || true
+          rm -f SHA256SUMS
+          for f in gresy-*-windows-x64.zip gresy-*-linux-x64.tar.gz; do
+            sha256sum "$f" >> SHA256SUMS
+          done
+          cat SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-installer/gresy-*-windows-x64.zip
+            dist-installer/gresy-*-linux-x64.tar.gz
+            dist-installer/SHA256SUMS

@@ -1,0 +1,152 @@
+/*
+ * gresy SPA base styles. Colors follow OpenVue's semantic tokens (--p-*) so
+ * everything tracks the active preset and light/dark scheme; UnoCSS provides
+ * the utility classes used inside components.
+ */
+
+:root {
+  --gresy-header-height: 4rem;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  font-family:
+    var(--p-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif);
+  line-height: 1.5;
+  color: var(--p-text-color);
+  background: var(--p-surface-50);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html.app-dark body {
+  background: var(--p-surface-950);
+}
+
+#app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--p-primary-color);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+/* Textareas that grow with the corner handle vertically only — the home chat
+   question box and the paste-text feed field: never wider than their column,
+   never taller than 400px. */
+textarea.chat-question,
+textarea#paste-text {
+  resize: vertical;
+  max-height: 400px;
+}
+
+/* Knowledge sources panel: kill the browser's default list indent and draw a
+   hairline divider between entries (Pencil design). */
+ul.ks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Knowledge sources panel: cap the list at 640px, overflow-y auto scroll only
+   (never horizontal overflow), so a long list cannot stretch the card
+   (and the page) endlessly. */
+ul.ks-list-scroll {
+  max-height: 640px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+ul.ks-list > li + li {
+  border-top: 1px solid var(--p-content-border-color);
+}
+
+/* Knowledge sources panel search field: a bare input that fills the title
+   slot's flex row (the clear button sits beside it). */
+.ks-search-input {
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 0.875rem;
+}
+.ks-search-input::placeholder {
+  color: var(--p-text-muted-color);
+}
+
+/* Chat transcript tool-activity list: kill the browser's default list indent
+   (padding/marker) so the tool calls line up with the reply text. */
+ul.tool-activity {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* FieldTooltip — the question-mark trigger beside the field name and the
+   description popover it opens. Click-first by design: hover tooltips are
+   dead on touch and cannot be closed on demand (see the component header).
+   The trigger lives in a .field-label-row flex wrapper — never nested in the
+   <label> itself (labels must not own interactive controls). */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.field-hint-trigger {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  color: var(--p-text-muted-color);
+  cursor: help;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.field-hint-trigger:hover,
+.field-hint-trigger:focus-visible {
+  color: var(--p-primary-color);
+}
+
+.field-hint-popover {
+  max-width: 17rem;
+  white-space: pre-line;
+  font-size: 12px;
+  color: var(--p-text-muted-color);
+}
+
+/* ConfirmDialog: ONE global instance in App.vue — every view's confirm.require
+   renders here, so this single app-wide rule fixes the over-wide popups:
+   fixed narrower width, capped to the viewport. */
+.p-confirmdialog {
+  width: 26rem;
+  max-width: calc(100vw - 2rem);
+}

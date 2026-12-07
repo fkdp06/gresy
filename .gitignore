@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-installer/
+installer/bin/*.exe
+coverage/
+*.log
+config.json
+config.jsonc
+opencode.jsonc
+LOCAL.md
+.openchamber/

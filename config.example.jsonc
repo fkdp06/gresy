@@ -1,0 +1,98 @@
+// gresy example configuration — copy to config.jsonc (or config.json) in the
+// working directory, or point GRESY_CONFIG at any path. Comments and trailing
+// commas are allowed; plain JSON works too. GRESY_* environment variables
+// override file values field by field.
+// Full reference: README.md "Configure".
+{
+  // Postgres connection string (GRESY_DATABASE_URL)
+  // Postgres connection string. The built-in default targets the DEV database
+  // (gresy_dev) so a bare `npm run dev` boots against a dev database. Pin your
+  // own database for production in the instance's config file; automated tests
+  // point GRESY_DATABASE_URL at gresy_test.
+  "databaseUrl": "postgresql://gresy:gresy@localhost/gresy_dev",
+  // Postgres schema (namespace) holding every table: ks, users, user_permissions,
+  // and one ks_<alias> entry table per knowledge source; created at boot if missing
+  "databaseSchema": "public",
+  // The embedding model registry (v3) — the SINGLE embedding configuration.
+  // Keyed by a LOGICAL model name (stored in ks.embedding_model and shown to
+  // MCP agents); each entry declares how to reach the provider and what the
+  // model serves:
+  //   provider  "ollama" | "openai" (any OpenAI-compatible API, incl. nano-gpt.com)
+  //   url       provider base URL (trailing slashes are normalized away)
+  //   apiKey    required for "openai" (never returned, redacted in logs); ignored for "ollama"
+  //   model     provider-side model name; omit = same as the key (the Ollama case)
+  //   dim       the embedding dimension the model serves — the ks entry tables
+  //             are physically vector(dim); POST /v1/ks resolves `model` here
+  // Omit the whole field for the zero-config default:
+  //   { "nomic-embed-text": { provider "ollama", url http://localhost:11434, dim 768 } }
+  "embeddingModels": {
+    "nomic-embed-text": {
+      "provider": "ollama",
+      "url": "http://localhost:11434",
+      "dim": 768
+    },
+    "bge-m3": {
+      "provider": "openai",
+      "url": "https://api.nano-gpt.com/api/v1",
+      "apiKey": "",
+      "model": "BAAI/bge-m3",
+      "dim": 1024
+    }
+  },
+  // HTTP port (GRESY_PORT)
+  "port": 8080,
+  // Bind address — "::" dual-stack, falls back to IPv4 with a warning (GRESY_HOST)
+  "host": "::",
+  // Default search mode: "auto" | "hybrid" | "vector" | "keyword"
+  "searchMode": "auto",
+  // MCP endpoint discovery at GET /mcp: "off" | "public" | "all"
+  "mcpDiscovery": "public",
+  // Home page web chat (GRESY_CHAT as one JSON object replaces this section
+  // wholesale; granular GRESY_CHAT_ENABLED / GRESY_CHAT_MODEL (JSON) /
+  // GRESY_CHAT_ANONYMOUS / GRESY_CHAT_HISTORY_LENGTH / GRESY_CHAT_MODE
+  // override fields)
+  // "chat": {
+  //   // Master switch — false (default) = the feature is off: no chat route
+  //   // usable, the home page renders exactly as today. chatModel can stay
+  //   // configured while disabled (temporary shutoff without deleting settings).
+  //   "enabled": false,
+  //   // The chat LLM — REQUIRED when enabled=true (boot fails otherwise). Same
+  //   // entry shape as an embeddingModels entry, WITHOUT dim; model is required.
+  //   //   ollama -> {url}/api/chat (no auth header)
+  //   //   openai -> {url}/chat/completions + Authorization: Bearer <apiKey>
+  //   //             (apiKey required for openai, ignored for ollama, never logged)
+  //   "chatModel": {
+  //     "provider": "ollama",
+  //     "url": "http://localhost:11434",
+  //     "model": "qwen2.5-coder"
+  //   },
+  //   // Anonymous visitors may chat (default false = sign-in required); retrieval
+  //   // stays per-ks RBAC, so anonymous reaches public ks only
+  //   "anonymousChat": false,
+  //   // Recent transcript entries (messages) sent back to the LLM with a new
+  //   // question — 6 = the last 3 questions + their 3 answers; 0 = standalone
+  //   // questions. Range 0-100, default 6.
+  //   "historyLength": 6,
+  //   // The retrieval strategy for EVERY chat request (server-side only — the
+  //   // home page has no mode toggle): "rag" (default) = one hybrid search per
+  //   // selected ks, context injected into the prompt; "tools" = the five
+  //   // read-only MCP operations as model-callable tools (tool-capable model).
+  //   "mode": "rag"
+  // },
+  // Fatal embedding-provider failure at boot (default: warning only)
+  "strictStartup": false,
+  // Fixed JWT secret — set it in production so sessions survive restarts
+  // (unset = random per boot, with a warning); empty string is invalid —
+  // comment the whole field out to use the per-boot random secret
+  // "jwtSecret": "change-me",
+  // Error log file path; empty or "stderr" = log to stderr only
+  // (platform default: %LOCALAPPDATA%\gresy\logs\gresy.log on Windows,
+  // ${XDG_STATE_HOME:-$HOME/.local/state}/gresy/gresy.log otherwise)
+  "logFile": "",
+  // Minimum level in the log file ("error" recommended in production)
+  "logLevel": "info",
+  // Log rotation threshold in bytes (10 MB)
+  "logMaxSize": 10485760,
+  // Rotated log files kept
+  "logMaxFiles": 5,
+}
