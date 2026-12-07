@@ -46,7 +46,7 @@ jobs:
       - name: Fetch WinSW (pinned binary for the Windows installer)
         run: node installer/fetch-winsw.mjs
 
-      - name: Build installer (full: workspaces build + payload + both archives)
+      - name: "Build installer (workspaces build + payload + both archives)"
         run: npm run installer
 
       - name: Upload artifacts
