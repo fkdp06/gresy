@@ -1,6 +1,6 @@
 {
   "name": "gresy",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "description": "From raw docs to refined answers — knowledge source server (server/) + OpenVue UI (ui/).",
   "license": "MIT",
