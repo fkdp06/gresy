@@ -352,18 +352,42 @@ export function unzipToFiles(buf: Buffer, zipName: string): { files: VirtualFile
  * works.
  */
 export async function loadUpload(file: VirtualFile, opts: LoadFilesOptions): Promise<LoadResult> {
-  const safeName = path.basename(file.path).replace(/\\/g, "/").split("/").pop() || "upload";
-  if (looksLikeZip(safeName, file.buf)) {
-    const { files, skipped, entryCount } = unzipToFiles(file.buf, safeName);
-    const loaded = await loadFiles(files, opts);
-    return {
-      docs: loaded.docs,
-      fileCount: entryCount,
-      skipped: [...skipped, ...loaded.skipped],
-    };
+  return loadUploads([file], opts);
+}
+
+/**
+ * Multi-file feed/file input: several uploaded parts in one request. Each
+ * part is expanded independently — a .zip part is walked server-side (its
+ * entry paths become the sources), every other part converts as a single
+ * document whose basename is the source. The merged virtual-file list goes
+ * through the same loadFiles conversion/skip rules as the single-upload path,
+ * so skip rules are byte-identical.
+ */
+export async function loadUploads(uploads: VirtualFile[], opts: LoadFilesOptions): Promise<LoadResult> {
+  const virtualFiles: VirtualFile[] = [];
+  const skipped: SkippedFile[] = [];
+  let fileCount = 0;
+  for (const upload of uploads) {
+    const safeName = path.basename(upload.path).replace(/\\/g, "/").split("/").pop() || "upload";
+    if (looksLikeZip(safeName, upload.buf)) {
+      const { files, skipped: zipSkipped, entryCount } = unzipToFiles(upload.buf, safeName);
+      fileCount += entryCount;
+      virtualFiles.push(...files);
+      skipped.push(...zipSkipped);
+    } else {
+      fileCount++;
+      virtualFiles.push({ path: safeName, buf: upload.buf });
+    }
   }
-  const loaded = await loadFiles([{ path: safeName, buf: file.buf }], opts);
-  return loaded;
+  if (virtualFiles.length === 0) {
+    return { docs: [], fileCount, skipped };
+  }
+  const loaded = await loadFiles(virtualFiles, opts);
+  return {
+    docs: loaded.docs,
+    fileCount,
+    skipped: [...skipped, ...loaded.skipped],
+  };
 }
 
 // ---- chunk store (gresy: injectable db access, transactions) ------

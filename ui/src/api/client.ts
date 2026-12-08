@@ -452,21 +452,23 @@ export function apiFeedUrl(token: string, alias: string, body: FeedUrlBody): Pro
 }
 
 /**
- * Feed one uploaded file or .zip archive (POST /v1/ks/{alias}/feed/file) —
- * always 202 + a running job. Deliberately NOT the request() helper: FormData
+ * Feed one or more uploaded files (POST /v1/ks/{alias}/feed/file) — always
+ * 202 + a running job. Deliberately NOT the request() helper: FormData
  * carries its own content-type + boundary, so the header must stay unset or
  * the server cannot parse the multipart body. Plain fields go in as strings
  * (lists comma-separated, booleans "true"/"false"), mirroring what the
  * handler coerces (fieldBool/fieldInt/fieldList/fieldMetadata in feed.ts).
+ * Every file is appended under the `file` part name (repeated parts = one
+ * job per server contract).
  */
 export async function apiFeedFile(
   token: string,
   alias: string,
-  file: File,
+  files: File[],
   fields: Record<string, string> = {},
 ): Promise<FeedJob> {
   const form = new FormData();
-  form.append("file", file, file.name);
+  for (const file of files) form.append("file", file, file.name);
   for (const [key, value] of Object.entries(fields)) form.append(key, value);
 
   const headers: Record<string, string> = {};

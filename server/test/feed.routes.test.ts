@@ -815,6 +815,122 @@ describe("feed/file (: multipart, zip walk, skip rules, failOnSkip, write-once)"
     });
     expect(res.statusCode).toBe(400);
   });
+
+  it("multi-file: two .md parts in one request become one 202 job with both sources", async () => {
+    if (!dbUp || !ollamaUp) return;
+    const res = await app!.inject({
+      method: "POST",
+      url: "/v1/ks/feed-files/feed/file",
+      headers: { authorization: `Bearer ${editorToken}` },
+      payload: multipartPayload((form) => {
+        form.append("file", bufBlob(Buffer.from("# Multi One\n\nFirst dropped document in a multi-file upload."), "text/markdown"), asName("multi-one.md"));
+        form.append("file", bufBlob(Buffer.from("# Multi Two\n\nSecond dropped document in the same request."), "text/markdown"), asName("multi-two.md"));
+      }),
+    });
+    expect(res.statusCode).toBe(202);
+    const job = await awaitJob(String((res.json() as Json).jobId), editorToken);
+    expect(job.status, `multi-file job error: ${String(job.error)}`).toBe("done");
+    const summary = job.summary as Json;
+    expect(Number(summary.documents)).toBe(2);
+    const rows = await sourceRows("feed-files");
+    const sources = rows.map((r) => r.source);
+    expect(sources).toContain("multi-one.md");
+    expect(sources).toContain("multi-two.md");
+    // one job item per document (the per-file progress rows)
+    expect((job.items as Json[]).length).toBe(2);
+  });
+
+  it("multi-file: a duplicate file name in one request is a 400", async () => {
+    if (!dbUp) return;
+    const res = await app!.inject({
+      method: "POST",
+      url: "/v1/ks/feed-files/feed/file",
+      headers: { authorization: `Bearer ${editorToken}` },
+      payload: multipartPayload((form) => {
+        form.append("file", bufBlob(Buffer.from("# Dup A\n\nFirst part under one name."), "text/markdown"), asName("dup.md"));
+        form.append("file", bufBlob(Buffer.from("# Dup B\n\nSecond part, same name."), "text/markdown"), asName("dup.md"));
+      }),
+    });
+    expect(res.statusCode).toBe(400);
+    expect(String((res.json() as Json).error)).toContain("duplicate file name");
+  });
+
+  it("multi-file: a .zip part and a plain part in one request walk + ingest together", async () => {
+    if (!dbUp || !ollamaUp) return;
+    const zip = new AdmZip();
+    zip.addFile("zipped-doc.md", Buffer.from("# Zipped Entry\n\nAn archive entry beside a plain upload part."));
+    const res = await app!.inject({
+      method: "POST",
+      url: "/v1/ks/feed-files/feed/file",
+      headers: { authorization: `Bearer ${editorToken}` },
+      payload: multipartPayload((form) => {
+        form.append("file", bufBlob(zip.toBuffer(), "application/zip"), asName("mixed.zip"));
+        form.append("file", bufBlob(Buffer.from("# Mixed Plain\n\nA plain document dropped beside an archive."), "text/markdown"), asName("mixed-plain.md"));
+      }),
+    });
+    expect(res.statusCode).toBe(202);
+    const job = await awaitJob(String((res.json() as Json).jobId), editorToken);
+    expect(job.status, `mixed job error: ${String(job.error)}`).toBe("done");
+    const rows = await sourceRows("feed-files");
+    const sources = rows.map((r) => r.source);
+    expect(sources).toContain("zipped-doc.md");
+    expect(sources).toContain("mixed-plain.md");
+  });
+
+  it("multi-file write-once: one new + one already-fed name answers 400 in-request", async () => {
+    if (!dbUp || !ollamaUp) return;
+    // guide.md exists from the first test of this block
+    const res = await app!.inject({
+      method: "POST",
+      url: "/v1/ks/feed-files/feed/file",
+      headers: { authorization: `Bearer ${editorToken}` },
+      payload: multipartPayload((form) => {
+        form.append("file", bufBlob(Buffer.from("# Fresh Part\n\nNever fed before in a multi-file request."), "text/markdown"), asName("multi-fresh.md"));
+        form.append("file", bufBlob(Buffer.from("# Uploaded Guide\n\nConflicting name in a multi-file request."), "text/markdown"), asName("guide.md"));
+      }),
+    });
+    expect(res.statusCode).toBe(400);
+    expect(String((res.json() as Json).error)).toContain("document already exists");
+    expect(String((res.json() as Json).error)).toContain("guide.md");
+    // nothing was written: multi-fresh.md is absent
+    const rows = await sourceRows("feed-files");
+    expect(rows.some((r) => r.source === "multi-fresh.md")).toBe(false);
+  });
+
+  it("multi-file skipExisting: the already-fed name is skipped as resume, the new one fed", async () => {
+    if (!dbUp || !ollamaUp) return;
+    const before = await entryCount("feed-files");
+    const res = await app!.inject({
+      method: "POST",
+      url: "/v1/ks/feed-files/feed/file",
+      headers: { authorization: `Bearer ${editorToken}` },
+      payload: multipartPayload((form) => {
+        form.append("file", bufBlob(Buffer.from("# Resume New\n\nNew document alongside a resume skip."), "text/markdown"), asName("multi-resume-new.md"));
+        form.append("file", bufBlob(Buffer.from("# Uploaded Guide\n\nAlready fed — skipped whole."), "text/markdown"), asName("guide.md"));
+        form.append("skipExisting", "true");
+      }),
+    });
+    expect(res.statusCode).toBe(202);
+    const job = await awaitJob(String((res.json() as Json).jobId), editorToken);
+    expect(job.status, `resume job error: ${String(job.error)}`).toBe("done");
+    expect(Number((job.summary as Json).skippedExisting)).toBe(1);
+    expect(Number((job.summary as Json).documents)).toBe(1); // only the pending doc
+    expect(await entryCount("feed-files")).toBeGreaterThan(before);
+  });
+
+  it("multi-file empty parts are rejected with the no-file 400", async () => {
+    if (!dbUp) return;
+    const res = await app!.inject({
+      method: "POST",
+      url: "/v1/ks/feed-files/feed/file",
+      headers: { authorization: `Bearer ${editorToken}` },
+      payload: multipartPayload((form) => {
+        form.append("file", bufBlob(Buffer.from([])), asName("empty.md"));
+      }),
+    });
+    expect(res.statusCode).toBe(400);
+    expect(String((res.json() as Json).error)).toContain("'file' part");
+  });
 });
 
 describe("feed/url (/: local crawl, 202 + jobId, page metadata, write-once re-crawl)", () => {

@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { UrlShape } from "../config.js";
 import { ACCESS_MATRIX, isAuthorOnly, requireKsCapability, type AuthUser } from "../auth/guard.js";
-import { feedText, feedDocs, loadUpload, looksLikeZip, sourceConflictError, NO_SKIPPED_EXISTING, MAX_TITLE_LEN } from "../core/ingest.js";
+import { feedText, feedDocs, loadUploads, looksLikeZip, sourceConflictError, NO_SKIPPED_EXISTING, MAX_TITLE_LEN } from "../core/ingest.js";
 import { dbChunkStore } from "../core/entry-store.js";
 import { feedUrl, parseSitemapOption, type CrawlerKind, type SitemapMode } from "../core/scrape.js";
 import type { FeedProgress } from "../core/progress.js";
@@ -31,10 +31,31 @@ async function assertSourceFree(
   if (replace || skipExisting) return;
   const name = source.trim();
   if (!name) return;
-  const sourcesExist = dbChunkStore.sourcesExist?.bind(dbChunkStore);
-  if (!sourcesExist) return;
-  const existing = await sourcesExist(ks, [name]);
+  const existing = await dbChunkStore.sourcesExist?.call(dbChunkStore, ks, [name]);
+  if (!existing) return;
   if (existing.has(name)) throw sourceConflictError(name);
+}
+
+/**
+ * Multi-file write-once fast path : the same rule as assertSourceFree
+ * for every plain part of a multi-file request — one sourcesExist query for
+ * the whole batch, 400 naming the first conflict. replace/skipExisting hand
+ * the decision to the ingest pre-flight / resume partition exactly as the
+ * single-file path does.
+ */
+async function assertSourcesFreeByName(
+  ks: KnowledgeSource,
+  names: string[],
+  replace: boolean | undefined,
+  skipExisting: boolean | undefined,
+): Promise<void> {
+  if (replace || skipExisting) return;
+  const wanted = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
+  if (wanted.length === 0) return;
+  const existing = await dbChunkStore.sourcesExist?.call(dbChunkStore, ks, wanted);
+  if (!existing) return;
+  const conflict = wanted.find((n) => existing.has(n));
+  if (conflict) throw sourceConflictError(conflict, wanted.length);
 }
 
 /**
@@ -69,7 +90,9 @@ const TEXT_BODY_LIMIT = 16 * 1024 * 1024;
 const MAX_TEXT_CHARS = 8_000_000;
 /** feed/text inputs over this run as background jobs (202 + jobId). */
 export const MAX_SYNC_TEXT_CHARS = 200_000;
+/** feed/file input caps: per-file multipart limit + max files per request. */
 const MULTIPART_FILE_LIMIT = 512 * 1024 * 1024;
+const MAX_UPLOAD_FILES = 100;
 
 const AliasParamsSchema = z.object({ alias: z.string().min(1).max(20) });
 const JobIdParamsSchema = z.object({ jobId: z.string().min(1).max(64) });
@@ -78,7 +101,7 @@ const JobIdParamsSchema = z.object({ jobId: z.string().min(1).max(64) });
 
 const FeedOptionsShape = {
   title: z.string().min(1).max(MAX_TITLE_LEN).optional().describe(`document title (feed/text auto-derives one from the first heading/line, ≤ 80 chars, when omitted; ≤ ${MAX_TITLE_LEN} chars)`),
-  sourceName: z.string().min(1).max(300).optional().describe("source key for idempotency — REQUIRED for feed/text; defaults to the upload filename for feed/file, the page URL for feed/url. Write-once per ks: an existing sourceName rejects the feed with 400 document already exists unless replace: true"),
+  sourceName: z.string().min(1).max(300).optional().describe("source key for idempotency — REQUIRED for feed/text; defaults to the upload filename for feed/file (single-document uploads only — a multi-file request keeps per-file names), the page URL for feed/url. Write-once per ks: an existing sourceName rejects the feed with 400 document already exists unless replace: true"),
   tags: z.array(z.string().min(1).max(100)).max(50).optional().describe("tags merged with document-harvested tags (HTML keywords, og:article:tag)"),
   metadata: z.record(z.string().min(1).max(200), z.string().max(4000)).optional().describe("custom metadata k=v pairs, repeated per key"),
   tagsFromPath: z.boolean().optional().describe("derive tags from zip folder segments + file stem (zip/file feeds)"),
@@ -128,9 +151,11 @@ const MpFile = z
   .passthrough()
   .optional();
 
+/** Repeated `file` parts arrive as an array (attachFieldsToBody) — one file
+ * or a list of up to MAX_UPLOAD_FILES files, both accepted. */
 const FeedFileBodySchema = z
   .object({
-    file: MpFile.describe("the uploaded file — a single document or a .zip archive (walked server-side like a folder, skip rules apply)"),
+    file: z.union([MpFile, z.array(MpFile)]).describe("the uploaded file(s) — repeated `file` parts feed several documents in one job; each is a document or a .zip archive (walked server-side like a folder, skip rules apply)"),
     title: MpField,
     sourceName: MpField,
     tags: MpField.describe("comma-separated tag list"),
@@ -218,6 +243,15 @@ function jobView(job: FeedJob) {
 
 type MultipartBody = Record<string, { value?: unknown; filename?: string; mimetype?: string; toBuffer?: () => Promise<Buffer> } | undefined>;
 
+/** A `file` part (attachFieldsToBody) — same shape as MultipartBody values
+ * plus the file stream accessors busboy attaches. */
+type MultipartFilePart = {
+  value?: unknown;
+  filename?: string;
+  mimetype?: string;
+  toBuffer?: () => Promise<Buffer>;
+};
+
 function fieldValue(body: MultipartBody, key: string): string | undefined {
   const field = body[key];
   if (!field || typeof field !== "object") return undefined;
@@ -286,7 +320,9 @@ const feedRoutes: FastifyPluginAsyncZod = async (app) => {
     attachFieldsToBody: true,
     limits: {
       fileSize: MULTIPART_FILE_LIMIT,
-      files: 1,
+      // repeated `file` parts are the multi-file upload: one request may
+      // carry up to MAX_UPLOAD_FILES files (each capped at fileSize)
+      files: MAX_UPLOAD_FILES,
       fields: 50,
     },
   });
@@ -358,12 +394,12 @@ const feedRoutes: FastifyPluginAsyncZod = async (app) => {
       preHandler: [app.authenticate, requireKsFeed],
       schema: {
         tags: ["feed"],
-        summary: "Feed an uploaded file or .zip archive (Editor+ on this ks; the Author role replaces only its own documents) — multipart, answers 202 + jobId",
+        summary: "Feed uploaded file(s) or .zip archive(s) (Editor+ on this ks; the Author role replaces only its own documents) — multipart, answers 202 + jobId",
         description:
-          "Multipart form: the `file` part is a single document (md/html/txt/code/pdf/docx/doc/epub) or a .zip archive that is walked server-side " +
+          "Multipart form: one or more `file` parts (repeat the part to feed several files in one request, max 100). Each part is a document (md/html/txt/code/pdf/docx/doc/epub) or a .zip archive that is walked server-side " +
           "like a folder (skip rules: unsupported extensions, SKIP_DIRS folders, binary content, image-only PDFs, encrypted zip entries). " +
-          "Source names are write-once: a single file whose name (or sourceName field) already exists answers 400 document already exists unless replace: true; a .zip whose entries already exist answers 202 and the job FAILS naming the conflicts (pass replace: true to re-ingest the archive). " +
-          "Plain form fields (all optional): title (≤ 255 chars), sourceName (≤ 300 chars), tags (comma-separated), metadata (comma-separated k=v), tagsFromPath, replace, dryRun, failOnSkip, chunkSize, overlap, batchSize, filePassword. " +
+          "Source names are write-once: a single file whose name (or sourceName field) already exists answers 400 document already exists unless replace: true; in a multi-file request every known file name is checked in one query (the first conflicts answers 400); a .zip whose entries already exist answers 202 and the job FAILS naming the conflicts (pass replace: true to re-ingest). " +
+          "Plain form fields (all optional): title (≤ 255 chars), sourceName (≤ 300 chars — single-document uploads only), tags (comma-separated), metadata (comma-separated k=v), tagsFromPath, replace, dryRun, failOnSkip, chunkSize, overlap, batchSize, filePassword. " +
           "Always answers 202 + jobId — poll GET /v1/feeds/{jobId} for progress, summary and the skipped-file list.",
         params: AliasParamsSchema,
         body: FeedFileBodySchema,
@@ -372,21 +408,42 @@ const feedRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      const body = req.body as MultipartBody | undefined;
-      const fileField = body?.file;
-      if (!fileField || typeof fileField.toBuffer !== "function") {
-        throw badRequest("multipart body must include exactly one 'file' part");
+      const body: MultipartBody = (req.body as MultipartBody | undefined) ?? {};
+      // one or many `file` parts: attachFieldsToBody wraps a single file as
+      // one part and repeats as an array — normalize both to a list.
+      const rawFile = body.file as MultipartFilePart | MultipartFilePart[] | undefined;
+      const parts = rawFile === undefined ? [] : Array.isArray(rawFile) ? rawFile : [rawFile];
+      const uploads: { name: string; buf: Buffer }[] = [];
+      for (const part of parts) {
+        if (!part || typeof part !== "object" || typeof part.toBuffer !== "function") continue;
+        const buf = await part.toBuffer();
+        if (buf.length === 0) continue; // zero-length parts are ignored (a directory-style pick)
+        const name = part.filename ?? part.mimetype ?? "upload";
+        if (uploads.some((u) => u.name === name)) {
+          throw badRequest(`duplicate file name '${name}' — every uploaded file must have a distinct name`);
+        }
+        uploads.push({ name, buf });
       }
-      const buf = await fileField.toBuffer();
-      const uploadName = fileField.filename ?? fileField.mimetype ?? "upload";
-      if (buf.length === 0) throw badRequest("the uploaded file is empty");
+      if (uploads.length === 0) {
+        throw badRequest("multipart body must include at least one 'file' part");
+      }
       const ks = req.ks!;
       // write-once fast path : single-file uploads know their source
       // name (sourceName field or the filename) without any conversion —
       // a conflicting doc.md/pdf answers 400 in-request. Zip archives are
       // many documents: the feedDocs pre-flight fails the 202 job instead.
-      if (!looksLikeZip(uploadName, buf)) {
-        await assertSourceFree(ks, fieldValue(body, "sourceName")?.trim() || uploadName, fieldBool(body, "replace"), fieldBool(body, "skipExisting"));
+      // Multi-file requests: every plain (non-zip) part's name is known too
+      // (its basename), so they are all checked in one sourcesExist query;
+      // zip parts defer to the job pre-flight (entries unknown until unzip).
+      const replaceOpt = fieldBool(body, "replace");
+      const skipOpt = fieldBool(body, "skipExisting");
+      if (uploads.length === 1) {
+        if (!looksLikeZip(uploads[0]!.name, uploads[0]!.buf)) {
+          await assertSourceFree(ks, fieldValue(body, "sourceName")?.trim() || uploads[0]!.name, replaceOpt, skipOpt);
+        }
+      } else {
+        const plainNames = uploads.filter((u) => !looksLikeZip(u.name, u.buf)).map((u) => u.name);
+        if (plainNames.length > 0) await assertSourcesFreeByName(ks, plainNames, replaceOpt, skipOpt);
       }
       const actor = { id: req.user.id, username: req.user.username };
       const job = createFeedJob({ kind: "file", ksId: ks.id, ksAlias: ks.alias, triggeredBy: actor });
@@ -404,8 +461,8 @@ const feedRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: fieldList(body, "tags"),
         metadata: fieldMetadata(body),
         tagsFromPath: fieldBool(body, "tagsFromPath"),
-        replace: fieldBool(body, "replace"),
-        skipExisting: fieldBool(body, "skipExisting"),
+        replace: replaceOpt,
+        skipExisting: skipOpt,
         dryRun: fieldBool(body, "dryRun"),
         failOnSkip: fieldBool(body, "failOnSkip"),
         batchSize: fieldInt(body, "batchSize"),
@@ -416,7 +473,7 @@ const feedRoutes: FastifyPluginAsyncZod = async (app) => {
 
       void runFeedJob(
         job,
-        (progress) => runFileFeed(ks, uploadName, buf, opts, req.user.id, ownershipGate(req.user, ks), progress),
+        (progress) => runFilesFeed(ks, uploads, opts, req.user.id, ownershipGate(req.user, ks), progress),
         { failOnSkip: opts.failOnSkip, log: req.log },
       );
       return await reply.status(202).send(jobView(job));
@@ -541,25 +598,26 @@ interface FileFeedOpts {
   filePassword?: string;
 }
 
-async function runFileFeed(
+async function runFilesFeed(
   ks: KnowledgeSource,
-  uploadName: string,
-  buf: Buffer,
+  uploads: { name: string; buf: Buffer }[],
   opts: FileFeedOpts,
   actorId: string,
   requireOwnedBy: string | undefined,
   progress: FeedProgress,
 ) {
-  const loaded = await loadUpload(
-    { path: uploadName, buf },
+  const loaded = await loadUploads(
+    uploads.map((u) => ({ path: u.name, buf: u.buf })),
     {
       maxLen: opts.chunkSize ?? 1200,
       overlap: opts.overlap ?? 180,
       htmlFilter: undefined,
       filePassword: opts.filePassword,
-      // semantics: path tags come from FOLDER walks (zip entries);
-      // a single-file upload has no folder structure to derive tags from
-      tagsFromPath: opts.tagsFromPath && looksLikeZip(uploadName, buf) ? true : undefined,
+      // semantics: path tags come from FOLDER walks (zip entries) — plain
+      // uploads are flat names with no folder structure to derive tags from;
+      // loadFiles applies it per virtual file, so zip entries keep their
+      // folder-segment tags while plain parts never grow any
+      tagsFromPath: opts.tagsFromPath,
       progress,
     },
   );
@@ -572,6 +630,9 @@ async function runFileFeed(
     source: opts.sourceName && loaded.docs.length === 1 ? opts.sourceName : d.source,
     title: opts.title && loaded.docs.length === 1 ? opts.title : d.title,
   }));
+  if (opts.sourceName && loaded.docs.length !== 1) {
+    progress.log(`sourceName option ignored: ${loaded.docs.length} documents in the upload (per-file names kept)`);
+  }
   if (opts.title && loaded.docs.length > 1) progress.log(`title option ignored: ${loaded.docs.length} documents in the upload (per-file titles kept)`);
   const summary = await feedDocs(ks, docs, {
     replace: opts.replace,

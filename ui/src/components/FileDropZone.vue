@@ -4,7 +4,7 @@ import { shallowRef } from "vue";
 // Drag-and-drop picker for the Feeding "Upload file" form: a dashed drop
 // target rendered next to the "Choose file" button. Form-agnostic on purpose
 // (pick = open the native file dialog, files = files dropped here) — the
-// single-file semantics live in SourceEditView.vue.
+// multi-file semantics live in SourceEditView.vue.
 interface Props {
   disabled?: boolean;
 }
@@ -50,7 +50,7 @@ function onDrop(event: DragEvent): void {
     :class="{ 'drop-zone--active': dragActive, 'drop-zone--disabled': disabled }"
     role="button"
     tabindex="0"
-    aria-label="Drag and drop a file here, or press Enter to browse"
+    aria-label="Drag and drop files here, or press Enter to browse"
     @click="emit('pick')"
     @keydown.enter.prevent="emit('pick')"
     @keydown.space.prevent="emit('pick')"
@@ -60,8 +60,8 @@ function onDrop(event: DragEvent): void {
     @drop.prevent="onDrop"
   >
     <span class="oi oi-upload drop-zone__icon" aria-hidden="true" />
-    <span class="drop-zone__line">Drag &amp; drop a file here</span>
-    <span class="drop-zone__hint">or click to browse</span>
+    <span class="drop-zone__line">Drag &amp; drop files here</span>
+    <span class="drop-zone__hint">or click to browse — multiple files welcome</span>
   </div>
 </template>
 

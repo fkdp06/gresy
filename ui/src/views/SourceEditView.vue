@@ -315,7 +315,7 @@ function feedFormBase(): FeedFormBase {
   };
 }
 
-const fileForm = reactive({ ...feedFormBase(), file: null as File | null, tagsFromPath: false });
+const fileForm = reactive({ ...feedFormBase(), files: [] as File[], tagsFromPath: false });
 const urlForm = reactive({
   ...feedFormBase(),
   url: "",
@@ -342,28 +342,51 @@ const fileBusy = ref(false);
 const urlBusy = ref(false);
 const textBusy = ref(false);
 
-/** Displayed name — a plain computed so the template never narrows a form
- * binding (v-if="fileForm.file" would put fileForm into vue-tsc's
+/** Displayed names — a plain computed so the template never narrows a form
+ * binding (v-if="fileForm.files.length" would put fileForm into vue-tsc's
  * dotValueBindings and mis-type every other access of it). */
-const fileName = computed(() => fileForm.file?.name ?? "");
+const fileNames = computed(() => fileForm.files.map((f) => f.name));
+
+/** The hidden input + the drop zone both funnel here. Duplicates (same name)
+ * are ignored — the server rejects duplicate names, so a re-drop of an
+ * already-listed file is a no-op rather than a guaranteed 400. */
+function addFiles(files: File[]): void {
+  if (files.length === 0) return;
+  const seen = new Set(fileForm.files.map((f) => f.name));
+  const fresh = files.filter((f) => !seen.has(f.name));
+  if (fresh.length === 0) {
+    toast.add({
+      severity: "warn",
+      summary: "Files already chosen",
+      detail: "The dropped file(s) are already in the list — remove one to feed it again under Replace.",
+      life: 5000,
+    });
+    return;
+  }
+  fileForm.files = [...fileForm.files, ...fresh];
+}
 
 function onFileChange(event: Event): void {
   const input = event.target as HTMLInputElement;
-  fileForm.file = input.files?.[0] ?? null;
+  addFiles(Array.from(input.files ?? []));
+  // re-picking the same file must fire change again
+  input.value = "";
 }
 
-/** First file dropped onto the FileDropZone replaces the picker's file (the
- * form is single-file); the hidden input keeps its change event for the
- * "Choose file" path only. */
 function onFilesDropped(files: File[]): void {
-  fileForm.file = files[0];
+  addFiles(files);
   if (fileInputEl.value) fileInputEl.value.value = "";
 }
 
-/** Clear the file picker (picked file + hidden input). The submit success
+/** Remove one listed file (the × chip button). */
+function removeFile(name: string): void {
+  fileForm.files = fileForm.files.filter((f) => f.name !== name);
+}
+
+/** Clear the file list (picked files + hidden input). The submit success
  * path resets every other form field on top of this. */
 function clearFileInput(): void {
-  fileForm.file = null;
+  fileForm.files = [];
   if (fileInputEl.value) fileInputEl.value.value = "";
 }
 
@@ -400,8 +423,12 @@ function commonFields(form: FeedFormBase, metadata: Record<string, string> | und
 
 async function submitFile(): Promise<void> {
   if (fileBusy.value || !auth.token || !ks.value) return;
-  if (!fileForm.file) {
-    toast.add({ severity: "warn", summary: "No file chosen", detail: "Choose a document or .zip archive to feed.", life: 5000 });
+  if (fileForm.files.length === 0) {
+    toast.add({ severity: "warn", summary: "No file chosen", detail: "Choose one or more documents or .zip archives to feed.", life: 5000 });
+    return;
+  }
+  if (fileForm.files.length > 100) {
+    toast.add({ severity: "warn", summary: "Too many files", detail: "At most 100 files can be fed in one request — split the batch.", life: 5000 });
     return;
   }
   const metadata = parseMetadataField(fileForm.metadata);
@@ -427,10 +454,10 @@ async function submitFile(): Promise<void> {
     if (base.overlap !== undefined) fields.overlap = String(base.overlap);
     if (base.batchSize !== undefined) fields.batchSize = String(base.batchSize);
     if (fileForm.tagsFromPath) fields.tagsFromPath = "true";
-    const job = await apiFeedFile(auth.token, ks.value.alias, fileForm.file, fields);
+    const job = await apiFeedFile(auth.token, ks.value.alias, fileForm.files, fields);
     onJobStarted(job);
     // success: the job carries the data now — reset the whole form for the next feed
-    Object.assign(fileForm, feedFormBase(), { file: null, tagsFromPath: false });
+    Object.assign(fileForm, feedFormBase(), { files: [], tagsFromPath: false });
     clearFileInput();
   } catch (err) {
     failToast("Feeding the file failed", err);
@@ -598,13 +625,12 @@ function handleJobFinished(job: FeedJob): void {
 }
 
 function onJobStarted(job: FeedJob): void {
-  currentJob.value = job;
-  feedingTab.value = "jobs"; // the progress panel is its own tab — show it right away
+  currentJob.value = job; // shown in the Jobs tab — this view stays on the form
   stopPolling();
   toast.add({
     severity: "info",
     summary: "Job started",
-    detail: job.status === "running" ? "The feed job is running — its progress is shown below." : "The feed job finished immediately — the result is shown below.",
+    detail: "The feed job is running — its progress is shown in the Jobs tab.",
     life: 5000,
   });
   if (job.status === "running") startPolling(job.jobId);
@@ -939,16 +965,34 @@ watch(documentsRefreshTick, () => void loadDocuments());
                       ref="fileInputEl"
                       type="file"
                       class="hidden"
-                      aria-label="File to feed"
+                      multiple
+                      aria-label="Files to feed"
                       @change="onFileChange"
                     />
-                    <div class="flex items-center gap-3 flex-wrap">
+                    <div class="flex items-start gap-3 flex-wrap">
                       <FileDropZone :disabled="fileBusy" @pick="fileInputEl?.click()" @files="onFilesDropped" />
-                      <span v-if="fileName" class="text-sm font-mono max-w-xs truncate" :title="fileName">
-                        {{ fileName }}
-                      </span>
+                      <div v-if="fileNames.length > 0" class="flex flex-col gap-1 min-w-0">
+                        <div
+                          v-for="name in fileNames"
+                          :key="name"
+                          class="flex items-center gap-2 text-sm"
+                        >
+                          <span class="font-mono max-w-xs truncate" :title="name">{{ name }}</span>
+                          <Button
+                            icon="oi oi-x"
+                            severity="secondary"
+                            text
+                            rounded
+                            size="small"
+                            :aria-label="`Remove ${name}`"
+                            :title="`Remove ${name}`"
+                            :disabled="fileBusy"
+                            @click="removeFile(name)"
+                          />
+                        </div>
+                      </div>
                       <span v-else class="text-sm" style="color: var(--p-text-muted-color)">
-                        A single document (md/html/txt/code/pdf/docx/doc/epub) or a .zip archive — walked server-side like a folder.
+                        Documents (md/html/txt/code/pdf/docx/doc/epub) and .zip archives — walked server-side like a folder.
                       </span>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1122,7 +1166,7 @@ watch(documentsRefreshTick, () => void loadDocuments());
                       </AccordionPanel>
                     </Accordion>
                     <div>
-                      <Button type="submit" label="Feed file" size="small" :loading="fileBusy" :disabled="!fileForm.file" />
+                      <Button type="submit" label="Feed file(s)" size="small" :loading="fileBusy" :disabled="fileForm.files.length === 0" />
                     </div>
                   </form>
                 </template>
