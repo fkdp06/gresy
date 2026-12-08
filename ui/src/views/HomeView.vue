@@ -14,6 +14,12 @@
 //     for signed-in users, and it re-checks itself when the caller signs out
 //     (the auth store's signedOut counter).
 //
+// The Knowledge sources panel tracks the SESSION too: the directory (GET /mcp)
+// is RBAC-aware and the chat can stay visible across sign-in/out
+// (anonymousChat=true), so the token watch re-fetches it whenever the
+// credential changed (the transcript resets on sign-out via the signedOut
+// counter; the persisted ks selection survives and is re-validated).
+//
 // The visibility signal is the public GET /v1/chat/info (see apiChatInfo in
 // api/client.ts): { enabled, anonymousChat } — no config leak beyond those two
 // flags and no POST probe. A stale server without the route (fetch fails)
@@ -234,10 +240,20 @@ function clearKsSearch(): void {
   ksSearchInput.value?.focus();
 }
 
+/** The credential the ks directory was last fetched with — the auth token, or
+ * null for anonymous (undefined = not fetched on this mount). Stamped at the
+ * top of loadKs() BEFORE its first await, so a sign-in on an
+ * anonymousChat=false instance — where chatVisible and auth.token change in
+ * the same flush — collapses to ONE fetch: the chatVisible watch (created
+ * first, so the scheduler runs it first) calls loadKs and stamps the new
+ * token before the token watch below compares. */
+let ksLoadedFor: string | null | undefined = undefined;
+
 async function loadKs(): Promise<void> {
   if (!chatVisible.value) return;
   ksLoading.value = true;
   const fetchedFor = auth.token;
+  ksLoadedFor = fetchedFor;
   try {
     const res = await apiMcpDirectory(fetchedFor);
     if (auth.token !== fetchedFor) return; // session changed mid-flight
@@ -272,6 +288,21 @@ watch(chatVisible, (visible) => {
     // wipe it — the next session restores it after re-validation.
   }
 });
+
+// The directory is RBAC-aware (GET /mcp answers per presented credential): a
+// sign-in swaps the anonymous public-only listing for the caller's accessible
+// ks; a sign-out drops it back. The chat can stay visible across the switch
+// (chat.anonymousChat=true) — chatVisible alone does not flip on every
+// instance — so watch the token and re-fetch when the credential changed since
+// the last load. A session changing mid-flight is already handled inside
+// loadKs (fetchedFor bail); a failed load keeps the persisted selection for
+// re-validation on the next successful load.
+watch(
+  () => auth.token,
+  () => {
+    if (chatVisible.value && ksLoadedFor !== auth.token) void loadKs();
+  },
+);
 
 // ---- chat bar ---------------------------------------------------------------
 
