@@ -217,7 +217,13 @@ describe("check suite core pieces (pure, no DB)", () => {
   });
 
   it("dead Postgres: postgres fails, pgvector + schema skip, registry checks still run", async () => {
+    // registry checks are environment-independent (scripted db, real fetches),
+    // but the mock/oa/dead registry entries are only staged when the DB is up
+    // (beforeAll returns early otherwise) — without a DB only the base registry
+    // entry exists, so assert against whatever registry is actually configured
     const { runChecks } = await import("../src/core/check.js");
+    const cfgMod = await import("../src/config.js");
+    const registryKeys = Object.keys(cfgMod.config().embeddingModels ?? {}).sort();
     const deadDb: Queryable = {
       query: async () => {
         throw new Error("connect ECONNREFUSED 127.0.0.1:5432");
@@ -233,11 +239,11 @@ describe("check suite core pieces (pure, no DB)", () => {
     expect(byId(results as unknown as Json[], "pgvector").status).toBe("skip");
     expect(byId(results as unknown as Json[], "schema").status).toBe("skip");
     // the registry checks still answer (real fetch to the configured provider):
-    // one model:<key> check per registry entry, alphabetical, then per-ks
-    expect(ids.slice(4).sort()).toEqual(
-      [`model:${OLLAMA_MODEL}`, "model:mock-embed", "model:oa-embed", "model:ollama-dead"].sort(),
-    );
-    expect(["ok", "warn", "fail"]).toContain(byId(results as unknown as Json[], `model:${OLLAMA_MODEL}`).status);
+    // one model:<key> check per registry entry, then per-ks — exactly the
+    // configured registry keys, regardless of which environment we are in
+    expect(ids.slice(4).sort()).toEqual(registryKeys.map((k) => `model:${k}`).sort());
+    expect(registryKeys.length).toBeGreaterThan(0);
+    expect(["ok", "warn", "fail"]).toContain(byId(results as unknown as Json[], `model:${registryKeys[0]}`).status);
   });
 
   it("empty registry: the registry check answers skip with a hint", async () => {
