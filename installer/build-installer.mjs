@@ -43,6 +43,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import AdmZip from "adm-zip";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverDir = path.join(repoRoot, "server");
@@ -117,18 +118,30 @@ function tarCommand() {
   return "tar";
 }
 
-function createArchive(type, outName, sourceDir, topLevel) {
-  const out = path.join(distInstaller, outName);
+function createArchive(type, outName, stagingDir, outDir) {
+  const out = path.join(outDir, outName);
   rmSync(out, { force: true });
-  const tar = tarCommand();
-  const cmdArgs = type === "zip"
-    ? ["-a", "-c", "-f", outName, "-C", sourceDir, topLevel]
-    : ["-czf", outName, "-C", sourceDir, topLevel];
-  console.log(`  $ tar ... ${outName}`);
-  const res = spawnSync(tar, cmdArgs, { stdio: "inherit", cwd: distInstaller });
-  if (res.status !== 0) {
-    console.error(`FAILED: tar ${cmdArgs.join(" ")}`);
-    process.exit(1);
+  if (type === "zip") {
+    // zip via adm-zip (pure JS, already a server dependency): bsdtar -a works
+    // locally but failed silently on the CI Windows runner (exit 1, no output,
+    // most likely a spawn-level failure) — removing the external-tool class
+    // of failure entirely.
+    const zip = new AdmZip();
+    zip.addLocalFolder(stagingDir, "");
+    zip.writeZip(out);
+  } else {
+    const tar = tarCommand();
+    const cmdArgs = ["-czf", out, "-C", stagingDir, "."];
+    console.log(`  $ ${tar} ${cmdArgs.map((a) => (a.includes(" ") ? `"${a}"` : a)).join(" ")}`);
+    const res = spawnSync(tar, cmdArgs, { stdio: "inherit", cwd: outDir });
+    if (res.error) {
+      console.error(`FAILED to spawn tar (${tar}): ${res.error.message}`);
+      process.exit(1);
+    }
+    if (res.status !== 0) {
+      console.error(`FAILED: tar exit ${res.status} (see tar stderr above)`);
+      process.exit(1);
+    }
   }
   console.log(`     ${(statSync(out).size / 1024 / 1024).toFixed(1)} MB`);
 }
@@ -190,14 +203,15 @@ if (TARGET === "all" || TARGET === "windows") {
   copyFileSync(winsw, path.join(staging, "installer", "bin", "WinSW-x64.exe"));
 }
 
-// 3. archives
+// 3. archives — contents land at the archive ROOT (installers expect to be run
+//    from inside the extracted folder; no extra nesting level)
 console.log("[3/4] creating archives");
 console.log(`      payload: ${(treeSize(staging) / 1024 / 1024).toFixed(1)} MB`);
 if (TARGET === "all" || TARGET === "windows") {
-  createArchive("zip", `${topName}-windows-x64.zip`, distInstaller, topName);
+  createArchive("zip", `${topName}-windows-x64.zip`, staging, distInstaller);
 }
 if (TARGET === "all" || TARGET === "linux") {
-  createArchive("tgz", `${topName}-linux-x64.tar.gz`, distInstaller, topName);
+  createArchive("tgz", `${topName}-linux-x64.tar.gz`, staging, distInstaller);
 }
 
 // 4. checksums

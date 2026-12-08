@@ -4,10 +4,10 @@
 #
 #   git tag v0.1.1 && git push origin v0.1.1
 #
-# Each OS runner builds BOTH artifacts from the same commit (the payload is
-# platform-neutral — bcrypt ships prebuilds — so no cross-compilation needed);
-# the matrix exists for speed and to prove both tar-toolchains produce valid
-# archives. A release job merges the checksums and publishes the GitHub release.
+# Each OS runner builds ONLY its own archive (--target): Windows → .zip
+# (adm-zip, pure JS), Linux → .tar.gz (GNU tar, preserves exec bits). The
+# payload itself is platform-neutral — bcrypt ships prebuilds — so a release
+# job merges the two archives and publishes the GitHub release.
 name: release
 
 on:
@@ -23,7 +23,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            target: linux
           - os: windows-latest
+            target: windows
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -44,10 +46,11 @@ jobs:
         run: npm test
 
       - name: Fetch WinSW (pinned binary for the Windows installer)
+        if: matrix.target == 'windows'
         run: node installer/fetch-winsw.mjs
 
-      - name: "Build installer (workspaces build + payload + both archives)"
-        run: npm run installer
+      - name: "Build installer (workspaces build + payload + this OS's archive)"
+        run: npm run installer -- --target ${{ matrix.target }}
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -67,24 +70,19 @@ jobs:
           merge-multiple: true
           path: dist-installer
 
-      - name: Verify both archives are present and identical across runners
+      - name: Verify both archives are present
         shell: bash
         run: |
           cd dist-installer
           ls -la
-          # the two runners built from the same commit; the payloads must match.
-          # (sizes are compared; byte-identity is not expected because the
-          # staged npm install resolves dependency ranges independently)
+          # each runner built only its own archive (--target)
           test -f gresy-*.zip || { echo "windows archive missing"; exit 1; }
           test -f gresy-*.tar.gz || { echo "linux archive missing"; exit 1; }
 
-      - name: Keep one archive per platform + checksums
+      - name: Checksums
         shell: bash
         run: |
           cd dist-installer
-          # two runners each produced both archives; keep the linux-runner's
-          # tar.gz (native tar) and the windows-runner's zip (native bsdtar)
-          rm -f *windows-x64.tar.gz *linux-x64.zip 2>/dev/null || true
           rm -f SHA256SUMS
           for f in gresy-*-windows-x64.zip gresy-*-linux-x64.tar.gz; do
             sha256sum "$f" >> SHA256SUMS
