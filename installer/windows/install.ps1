@@ -502,6 +502,18 @@ Info "  crawler: $Crawler"
 
 $svcCurrent = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if ($svcCurrent) {
+  # binPath drift guard : an older install may have registered the service
+  # against a DIFFERENT service exe (e.g. the pre-app-layout top-level
+  # gresy-service.exe). WinSW reads the XML sitting NEXT TO ITS OWN EXE, so a
+  # drifted registration silently ignores the freshly written app\ XML and
+  # keeps running the old payload. Detect it here and re-register below.
+  $scmBinPath = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").PathName
+  $expectedBinPath = "`"$ServiceExe`""   # WinSW services are registered quoted
+  if ($scmBinPath -and $scmBinPath.Trim('"') -ne $ServiceExe) {
+    Warn "service '$ServiceName' points at '$scmBinPath', expected '$expectedBinPath'"
+    Warn "stale registration - the service will be re-registered against $ServiceExe"
+    $script:svcDrifted = $true
+  }
   Step "stopping service '$ServiceName'"
   if ($svcCurrent.Status -ne "Stopped") {
     Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
@@ -692,7 +704,17 @@ $delayed  <onfailure action="restart" delay="10 sec"/>
 "@
 Set-Content -Path $ServiceXml -Value $xml -Encoding UTF8
 
-if (-not $svcCurrent) {
+if (-not $svcCurrent -or $script:svcDrifted) {
+  if ($svcCurrent) {
+    # re-register a drifted service: delete the stale SCM entry first
+    # (binPath cannot be changed by rewriting the XML — WinSW only reads
+    # the XML next to its own exe, so the exe path itself must move).
+    & sc.exe delete $ServiceName | Out-Null
+    Start-Sleep -Seconds 2
+    if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+      Fail "could not delete the stale service registration ('$ServiceName') - remove it manually (sc.exe delete $ServiceName) and re-run."
+    }
+  }
   & $ServiceExe install | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail "WinSW service registration failed (exit $LASTEXITCODE)." }
   Ok "service registered (WinSW)"

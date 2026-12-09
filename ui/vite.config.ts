@@ -4,9 +4,10 @@ import { readFileSync } from "node:fs";
 import UnoCSS from "unocss/vite";
 import { defineConfig } from "vite";
 
-// App version from the ui package.json, injected as a compile-time constant
-// (the footer prints it next to the copyright).
-const uiPkg = JSON.parse(readFileSync(fileURLToPath(new URL("./package.json", import.meta.url)), "utf8")) as { version: string };
+// App version from the ROOT package.json (the release version — `npm version`
+// bumps only that one), injected as a compile-time constant (the footer prints
+// it next to the copyright).
+const rootPkg = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { version: string };
 
 // gresy SPA. UnoCSS before vue per the UnoCSS Vue guide.
 // Dev proxies the server's surfaces to a local gresy so the SPA talks to the
@@ -20,7 +21,7 @@ const target = /^https?:\/\//.test(apiUrl) ? apiUrl : `http://${apiUrl}`;
 
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(uiPkg.version),
+    __APP_VERSION__: JSON.stringify(rootPkg.version),
   },
   plugins: [UnoCSS(), vue()],
   resolve: {

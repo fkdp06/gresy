@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { setConfig, validate } from "../src/config.js";
+import { APP_VERSION } from "../src/version.js";
 import type { FastifyInstance } from "fastify";
 import type { InjectPayload } from "light-my-request";
 import type pinoType from "pino";
@@ -144,7 +145,7 @@ describe("MCP endpoint protocol ", () => {
     expect(r.status).toBe(200);
     const result = r.body.result as Json;
     expect(result.protocolVersion).toBe("2025-06-18"); // echoed when supported
-    expect(result.serverInfo).toEqual({ name: "gresy", version: "0.1.0" });
+    expect(result.serverInfo).toEqual({ name: "gresy", version: APP_VERSION });
     expect(String(result.instructions)).toContain(ALPHA);
     expect(String(result.instructions)).not.toContain(BETA);
     expect((result.capabilities as Json).tools).toBeDefined();

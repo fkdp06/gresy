@@ -306,6 +306,16 @@ EXISTING_CONFIG=""
 [ -f "$CONFIG_PATH" ] && EXISTING_CONFIG="$CONFIG_PATH"
 UNIT_EXISTS=0
 systemctl list-unit-files 2>/dev/null | grep -q "^$UNIT_NAME\.service" && UNIT_EXISTS=1
+# ExecStart drift guard : a stale unit may point somewhere else entirely
+# (older layout, manual edit) — the update path below rewrites the unit file
+# in place, so a drifted ExecStart is fixed by the rewrite itself; just warn.
+if [ "$UNIT_EXISTS" = "1" ] && [ -f "$UNIT_FILE" ]; then
+  current_start="$(grep -oP '^ExecStart=\K.*' "$UNIT_FILE" | head -n1)"
+  if [ -n "$current_start" ] && [ "$current_start" != "$(command -v node || echo "$NODE") $APP_DIR/server/dist/main.js" ]; then
+    warn "existing unit ExecStart points at '$current_start'"
+    warn "it will be rewritten to $NODE_BIN $APP_DIR/server/dist/main.js"
+  fi
+fi
 IS_UPDATE=0
 [ "$UNIT_EXISTS" = "1" ] && IS_UPDATE=1
 

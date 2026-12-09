@@ -971,13 +971,12 @@ watch(documentsRefreshTick, () => void loadDocuments());
                     />
                     <div class="flex items-start gap-3 flex-wrap">
                       <FileDropZone :disabled="fileBusy" @pick="fileInputEl?.click()" @files="onFilesDropped" />
-                      <div v-if="fileNames.length > 0" class="flex flex-col gap-1 min-w-0">
-                        <div
-                          v-for="name in fileNames"
-                          :key="name"
-                          class="flex items-center gap-2 text-sm"
-                        >
-                          <span class="font-mono max-w-xs truncate" :title="name">{{ name }}</span>
+                      <!-- one wrapping line: names flow inline, comma-separated —
+                       no per-row truncate. The comma glues to the × button
+                       (-ml-1 cancels gap-x-1) so it reads `a.md ×, b.html ×`. -->
+                      <div v-if="fileNames.length > 0" class="flex flex-wrap items-center gap-x-1 gap-y-1 min-w-0 text-sm">
+                        <span v-for="(name, i) in fileNames" :key="name" class="inline-flex items-center gap-1 min-w-0">
+                          <span class="font-mono break-all" :title="name">{{ name }}</span>
                           <Button
                             icon="oi oi-x"
                             severity="secondary"
@@ -989,7 +988,8 @@ watch(documentsRefreshTick, () => void loadDocuments());
                             :disabled="fileBusy"
                             @click="removeFile(name)"
                           />
-                        </div>
+                          <span v-if="i < fileNames.length - 1" class="-ml-1" style="color: var(--p-text-muted-color)">,</span>
+                        </span>
                       </div>
                       <span v-else class="text-sm" style="color: var(--p-text-muted-color)">
                         Documents (md/html/txt/code/pdf/docx/doc/epub) and .zip archives — walked server-side like a folder.

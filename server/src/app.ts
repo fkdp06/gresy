@@ -16,9 +16,9 @@ import { isDirectory, registerSpa, resolveUiDist } from "./ui-static.js";
 // and the /v1 route plugins. main.ts adds the boot checks + listen; tests use
 // this directly with inject().
 
-const PKG_VERSION = "0.1.0";
-/** Server identity (package.json version) — reused by the MCP server info. */
-export const APP_VERSION = PKG_VERSION;
+/** Server identity (package.json version) — src/version.ts, the root package.json version. */
+export { APP_VERSION } from "./version.js";
+import { APP_VERSION } from "./version.js";
 
 export interface CreateAppOptions {
   /** pino root logger (src/logger.ts) handed to Fastify as loggerInstance. */
@@ -63,9 +63,17 @@ export async function createApp(opts: CreateAppOptions & { logger: AnyLogger }):
       return void reply.status(502).send({ error: err.message, statusCode: 502, requestId: req.id });
     }
     const status = err.statusCode ?? (err.validation ? 400 : 500);
+    // multipart input caps (busboy via @fastify/multipart) surface as raw
+    // error codes — give them a human message on the way out.
+    const message =
+      err.message === "reach files limit"
+        ? "too many files in one request — the upload limit is 100 files"
+        : status >= 500
+          ? "internal server error"
+          : err.message;
     req.log.error({ err, reqId: req.id, route: req.routeOptions?.url, stack: err.stack }, "request error");
     const body: Record<string, unknown> = {
-      error: status >= 500 ? "internal server error" : err.message,
+      error: message,
       statusCode: status,
       requestId: req.id,
     };
@@ -78,7 +86,7 @@ export async function createApp(opts: CreateAppOptions & { logger: AnyLogger }):
       info: {
         title: "gresy",
         description: "Postgres-backed knowledge source (ks) server — web API + MCP",
-        version: PKG_VERSION,
+        version: APP_VERSION,
       },
       servers: [{ url: "/" }],
       components: {

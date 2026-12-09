@@ -1,6 +1,18 @@
 import { defineConfig } from "tsup";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+// Single version source: the ROOT package.json (what `npm version` bumps and
+// the installer stamps into archives). Injected as a compile-time define — the
+// installed payload has no package.json next to server/dist/, so the version
+// must live in the bundle itself. src/version.ts falls back to reading the
+// root package.json when the define is absent (tsx dev, vitest).
+const rootPkg = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { version: string };
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(rootPkg.version),
+  },
   entry: {
     main: "src/main.ts",
   },
