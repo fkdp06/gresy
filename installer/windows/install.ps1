@@ -684,7 +684,7 @@ $xml = @"
   <name>$ServiceName</name>
   <description>gresy knowledge source server (Fastify + Postgres/pgvector) v$Version</description>
   <executable>$Node</executable>
-  <arguments>$ServerDir\dist\main.js</arguments>
+  <arguments>"$ServerDir\dist\main.js"</arguments>
   <workingdirectory>$ServerDir</workingdirectory>
   <env name="GRESY_CONFIG" value="$ConfigPath"/>
   <env name="GRESY_LOG_FILE" value="$(Join-Path $LogsDir "gresy.log")"/>
