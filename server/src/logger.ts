@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { Writable } from "node:stream";
 import pino, { multistream, type DestinationStream, type Logger as PinoLogger, type StreamEntry } from "pino";
-import prettyFactory from "pino-pretty";
 import createRollStream from "pino-roll";
 import type { Config } from "./config.js";
 import { platformLogFile } from "./config.js";
@@ -135,11 +134,19 @@ mirrorStream.on("error", () => {});
 
 // ---- dev pretty output -----------------------------------------------------
 
-function stdoutStream(): DestinationStream {
+async function stdoutStream(): Promise<DestinationStream> {
   if (process.env.NODE_ENV !== "production") {
     try {
-      // pino-pretty dev only ; used in-process, no worker thread
-      const pretty = prettyFactory({ translateTime: "SYS:HH:MM:ss.l", ignore: "pid" }) as unknown as DestinationStream;
+      // pino-pretty dev only (a devDependency — NOT shipped in the installer
+      // payload), loaded lazily so a production bundle never resolves it:
+      // ESM resolves every static import at boot, and the installed payload's
+      // node_modules has no pino-pretty (--omit=dev), which would crash the
+      // service before main() even runs. Dynamic import keeps that path
+      // dead in production and the try/catch absorbs a missing dev install.
+      const mod = (await import("pino-pretty")) as unknown as {
+        default: (opts: { translateTime: string; ignore?: string }) => DestinationStream;
+      };
+      const pretty = mod.default({ translateTime: "SYS:HH:MM:ss.l", ignore: "pid" });
       (pretty as { on?: (event: string, listener: () => void) => unknown }).on?.("error", () => {});
       return pretty;
     } catch {
@@ -187,7 +194,7 @@ export async function initLogging(cfg: Config): Promise<AppLogger> {
   }
 
   if (currentTarget) {
-    streams.push({ level: cfg.logLevel, stream: stdoutStream() });
+    streams.push({ level: cfg.logLevel, stream: await stdoutStream() });
   } else {
     streams.push({ level: cfg.logLevel, stream: process.stderr });
   }
