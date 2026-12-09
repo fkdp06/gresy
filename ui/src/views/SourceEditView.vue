@@ -978,7 +978,7 @@ watch(documentsRefreshTick, () => void loadDocuments());
                         <span v-for="(name, i) in fileNames" :key="name" class="inline-flex items-center gap-1 min-w-0">
                           <span class="font-mono break-all" :title="name">{{ name }}</span>
                           <Button
-                            icon="oi oi-x"
+                            icon="oi oi-times"
                             severity="secondary"
                             text
                             rounded
