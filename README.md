@@ -291,7 +291,7 @@ The development specification — architecture rules, database layout, conventio
 
 ## License
 
-[MIT](LICENSE) — gresy is free and open source. Issues and PRs are welcome at [github.com/fkdp06/gresy](https://github.com/fkdp06/gresy).
+[MIT](LICENSE) — gresy is free and open source. Issues and PRs are welcome at [gresy/issues](https://github.com/fkdp06/gresy/issues).
 
 ## Contributors - THANK YOU
 
@@ -318,4 +318,4 @@ The development specification — architecture rules, database layout, conventio
 | [Model Context Protocol](https://modelcontextprotocol.io) | The open standard that connects AI tools to your data |
 | [OpenCode](https://opencode.ai) | The open source AI coding agent |
 | [OpenChamber](https://openchamber.dev) | Agentic development environment for AI coding across desktop, browser, phone, and VS Code |
-| {{ YOU }} | This could be you — issues and PRs welcome at [github.com/fkdp06/gresy](https://github.com/fkdp06/gresy) |
+| {{ YOU }} | This could be you — issues and PRs welcome at [gresy/issues](https://github.com/fkdp06/gresy/issues) |
