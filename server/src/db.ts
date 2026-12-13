@@ -385,22 +385,31 @@ export async function initSchema(): Promise<{ schema: string; seededAdmin: boole
   const apiKeysTbl = apiKeysTable();
   const apiKeyPermsTbl = apiKeyPermissionsTable();
 
-  // Pre-existing schema (every boot after the first): add the created_by column
-  // to entry tables that predate it, OUTSIDE the main transaction — ADD COLUMN
-  // never rewrites a table, so it is cheap and need not be part of a retried
-  // block.
-  const schemaExists = await withReadonly((client) =>
-    client.query(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [schema]).then((r) => (r.rowCount ?? 0) > 0),
+  // Pre-existing core tables (every boot after the first): add the created_by
+  // column to entry tables that predate it, OUTSIDE the main transaction —
+  // ADD COLUMN never rewrites a table, so it is cheap and need not be part of
+  // a retried block. The gate is the CORE TABLE, not the schema: every
+  // database ships a `public` schema and any pre-created empty schema looks
+  // identical, so a schema-existence check ran this pass on fresh-schema
+  // boots and its very first statement (`SELECT alias FROM {SCHEMA}.ks`)
+  // crashed the boot with 42P01 before the table-creating transaction below
+  // ever ran (v0.2.1: 92 failed boots in the field). A missing ks table means
+  // fresh or repairable — the init tx creates it, and its repair loop heals
+  // the rest.
+  const ksTableExists = await withReadonly((client) =>
+    client
+      .query(`SELECT to_regclass($1) IS NOT NULL AS present`, [qualified("ks")])
+      .then((r) => r.rows[0]?.present === true),
   );
 
-  // the schema + extension first (a fresh database: the column check above was
-  // a no-op, and the init below creates every table from scratch)
+  // the schema + extension first (a fresh database: the audit pass above was
+  // skipped, and the init below creates every table from scratch)
   await withTransaction(async (client) => {
     await client.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)}`);
     await client.query(`CREATE EXTENSION IF NOT EXISTS vector`);
   });
 
-  if (schemaExists) await withTransaction((client) => ensureEntryAuditColumns(client, schema, usersTbl));
+  if (ksTableExists) await withTransaction((client) => ensureEntryAuditColumns(client, schema, usersTbl));
 
   try {
     return await withTransaction((client) => initSchemaInTx(client, { schema, ksTbl, usersTbl, permsTbl, apiKeysTbl, apiKeyPermsTbl }));
@@ -424,8 +433,8 @@ export async function initSchema(): Promise<{ schema: string; seededAdmin: boole
  * the main init transaction (initEntriesTx), where a long index build can be
  * retried with no statement timeout. Iterates the ks rows only (matching the
  * repair loop): an orphan ks_* table left behind by a dropped test schema is
- * ignored. Runs outside the main transaction against an existing
- * {SCHEMA}.ks/users (the caller checks that the schema exists first).
+ * ignored. Runs outside the main transaction against existing core tables
+ * (the caller checks that the ks table exists first).
  */
 async function ensureEntryAuditColumns(client: PoolClient, schema: string, usersTbl: string): Promise<void> {
   const kss = await client.query(`SELECT alias FROM ${ksTable()} ORDER BY alias`);

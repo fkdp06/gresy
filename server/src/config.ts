@@ -234,11 +234,12 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 export function platformConfigPath(): string {
   if (platform() === "win32") {
-    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "gresy", "config.json");
+    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "gresy");
   }
-  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gresy", "config.json");
+  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gresy");
 }
 
+/** Platform config DIRECTORY — configCandidates() joins the filenames (config.jsonc, config.json) onto this. */
 export function platformLogFile(): string {
   if (platform() === "win32") {
     return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "gresy", "logs", "gresy.log");
@@ -281,7 +282,9 @@ export function parseJsonc(text: string, path: string): unknown {
 /**
  * Ordered config file candidates: explicit GRESY_CONFIG path wins alone (no
  * fallback); otherwise per location config.jsonc first, then config.json
- * (v2), working directory before the platform dir .
+ * (v2), working directory before the platform dir. platformConfigPath()
+ * supplies the platform config DIRECTORY (.../gresy), so the two platform
+ * candidates are .../gresy/config.jsonc and .../gresy/config.json.
  */
 export function configCandidates(explicitPath: string | undefined, cwd: string = process.cwd()): string[] {
   if (explicitPath) return [explicitPath];
@@ -294,8 +297,27 @@ export function configCandidates(explicitPath: string | undefined, cwd: string =
   ];
 }
 
-async function readConfigFile(explicitPath: string | undefined): Promise<{ raw: RawConfig; path?: string }> {
-  for (const path of configCandidates(explicitPath)) {
+// Test hook: configCandidates is swappable so tests can hide the platform
+// config location (a developer machine legitimately has one, and tests that
+// assert "no file" defaults must not depend on it). loadConfig() resolves
+// every candidate list through this binding.
+let candidatesImpl = configCandidates;
+
+/** Swap the candidate resolver (tests only); the returned fn restores it. */
+export function __setConfigCandidatesForTest(impl: typeof configCandidates): () => void {
+  candidatesImpl = impl;
+  return () => {
+    candidatesImpl = configCandidates;
+  };
+}
+
+/** Restore the real candidate resolver (tests only). */
+export function __resetConfigCandidatesForTest(): void {
+  candidatesImpl = configCandidates;
+}
+
+async function readConfigFile(explicitPath: string | undefined, cwd: string): Promise<{ raw: RawConfig; path?: string }> {
+  for (const path of candidatesImpl(explicitPath, cwd)) {
     let text: string;
     try {
       text = await readFile(path, "utf8");
@@ -442,10 +464,16 @@ export function validate(raw: RawConfig): Config {
   return pre.data;
 }
 
-/** Resolve, validate and freeze the effective config. Throws ConfigError naming the offending field. */
+/**
+ * Resolve, validate and freeze the effective config. Throws ConfigError
+ * naming the offending field. cwd = the directory the cwd-relative config
+ * candidates resolve against (tests override it); the platform candidates
+ * resolve through configCandidates() (indirection kept so tests can hide the
+ * platform config file).
+ */
 export async function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): Promise<Config> {
   const explicit = env.GRESY_CONFIG?.trim() || undefined;
-  const { raw: fileRaw } = await readConfigFile(explicit);
+  const { raw: fileRaw } = await readConfigFile(explicit, cwd);
   const envRaw = envOverrides(env);
   const merged: RawConfig = { ...fileRaw, ...envRaw };
   return validate(merged);

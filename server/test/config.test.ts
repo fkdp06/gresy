@@ -2,7 +2,15 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { loadConfig, setConfig, ConfigError, validate, platformConfigPath, platformLogFile, parseStrictStartup, envOverrides, parseJsonc, configCandidates, embeddingRegistry, chatConfig, DEFAULT_EMBEDDING_MODELS, DEFAULT_EMBEDDING_MODEL, type Config } from "../src/config.js";
+import { loadConfig, setConfig, ConfigError, validate, platformConfigPath, platformLogFile, parseStrictStartup, envOverrides, parseJsonc, configCandidates, __setConfigCandidatesForTest, __resetConfigCandidatesForTest, embeddingRegistry, chatConfig, DEFAULT_EMBEDDING_MODELS, DEFAULT_EMBEDDING_MODEL, type Config } from "../src/config.js";
+
+// indirection for tests that must pretend the platform config file is absent
+// (this machine has one): swap the src-side candidates resolver via the
+// __setConfigCandidatesForTest hook, so loadConfig() itself stops seeing the
+// platform location
+const configCandidatesImpl = configCandidates;
+const hidePlatformConfig = () =>
+  __setConfigCandidatesForTest((e, c) => configCandidatesImpl(e, c).slice(0, 2));
 
 const cleanEnv = () => {
   for (const k of Object.keys(process.env)) {
@@ -14,25 +22,31 @@ afterEach(cleanEnv);
 
 describe("config resolution ", () => {
   it("applies documented defaults when no file and no env", async () => {
-    const cfg = await loadConfig();
-    expect(cfg.databaseUrl).toBe("postgresql://gresy:gresy@localhost/gresy_dev");
-    expect(cfg.databaseSchema).toBe("public");
-    // v3: no embeddingModels configured -> the built-in zero-config default
-    // registry (nomic-embed-text @ ollama localhost, dim 768)
-    expect(cfg.embeddingModels).toBeUndefined();
-    setConfig(cfg);
+    // hide the platform config file (this machine has one) so "no file" holds
+    const restore = hidePlatformConfig();
     try {
-      expect(embeddingRegistry()).toEqual(DEFAULT_EMBEDDING_MODELS);
-      expect(embeddingRegistry()[DEFAULT_EMBEDDING_MODEL]?.dim).toBe(768);
+      const cfg = await loadConfig();
+      expect(cfg.databaseUrl).toBe("postgresql://gresy:gresy@localhost/gresy_dev");
+      expect(cfg.databaseSchema).toBe("public");
+      // v3: no embeddingModels configured -> the built-in zero-config default
+      // registry (nomic-embed-text @ ollama localhost, dim 768)
+      expect(cfg.embeddingModels).toBeUndefined();
+      setConfig(cfg);
+      try {
+        expect(embeddingRegistry()).toEqual(DEFAULT_EMBEDDING_MODELS);
+        expect(embeddingRegistry()[DEFAULT_EMBEDDING_MODEL]?.dim).toBe(768);
+      } finally {
+        setConfig(undefined as unknown as Config);
+      }
+      expect(cfg.port).toBe(8080);
+      expect(cfg.host).toBe("::");
+      expect(cfg.searchMode).toBe("auto");
+      expect(cfg.strictStartup).toBe(false);
+      expect(cfg.logMaxSize).toBe(10485760);
+      expect(cfg.logMaxFiles).toBe(5);
     } finally {
-      setConfig(undefined as unknown as Config);
+      restore();
     }
-    expect(cfg.port).toBe(8080);
-    expect(cfg.host).toBe("::");
-    expect(cfg.searchMode).toBe("auto");
-    expect(cfg.strictStartup).toBe(false);
-    expect(cfg.logMaxSize).toBe(10485760);
-    expect(cfg.logMaxFiles).toBe(5);
   });
 
   it("GRESY_DATABASE_URL overrides the default", async () => {
@@ -354,7 +368,18 @@ describe("config resolution ", () => {
   });
 
   it("platform paths shape", () => {
-    expect(platformConfigPath()).toContain("gresy");
+    // platformConfigPath() is the config DIRECTORY (.../gresy): the
+    // candidates join the filenames onto it (regression — it used to return a
+    // FILE path, so the joined .../config.json/config.jsonc never existed and
+    // the documented platform location was silently ignored)
+    expect(path.basename(platformConfigPath())).toBe("gresy");
+    expect(platformConfigPath()).not.toMatch(/config\.json$/);
+    expect(configCandidates(undefined, "/nonexistent-cwd")).toEqual([
+      path.join("/nonexistent-cwd", "config.jsonc"),
+      path.join("/nonexistent-cwd", "config.json"),
+      path.join(platformConfigPath(), "config.jsonc"),
+      path.join(platformConfigPath(), "config.json"),
+    ]);
     expect(platformLogFile()).toMatch(/gresy\.log$/);
   });
 
@@ -375,13 +400,19 @@ describe("chat config section", () => {
   const model = { provider: "ollama", url: "http://localhost:11434", model: "qwen2.5-coder" };
 
   it("absent section = feature off (defaults, enabled false)", async () => {
-    const cfg = await loadConfig();
-    expect(cfg.chat).toBeUndefined();
-    setConfig(cfg);
+    // hide the platform config file (this machine has one): "no file" must hold
+    const restore = hidePlatformConfig();
     try {
-      expect(chatConfig()).toBeUndefined();
+      const cfg = await loadConfig();
+      expect(cfg.chat).toBeUndefined();
+      setConfig(cfg);
+      try {
+        expect(chatConfig()).toBeUndefined();
+      } finally {
+        setConfig(undefined as unknown as Config);
+      }
     } finally {
-      setConfig(undefined as unknown as Config);
+      restore();
     }
   });
 
@@ -441,16 +472,22 @@ describe("chat config section", () => {
   });
 
   it("historyLength bounds: 0 and 100 ok, 101 and -1 fail, absent -> 6", async () => {
-    expect((await loadConfig()).chat?.historyLength).toBeUndefined(); // section absent
-    for (const n of [0, 100]) {
-      process.env.GRESY_CHAT = JSON.stringify({ historyLength: n });
-      expect((await loadConfig()).chat?.historyLength).toBe(n);
+    // hide the platform config file (this machine has one): the section is absent
+    const restore = hidePlatformConfig();
+    try {
+      expect((await loadConfig()).chat?.historyLength).toBeUndefined(); // section absent
+      for (const n of [0, 100]) {
+        process.env.GRESY_CHAT = JSON.stringify({ historyLength: n });
+        expect((await loadConfig()).chat?.historyLength).toBe(n);
+      }
+      for (const n of [101, -1]) {
+        process.env.GRESY_CHAT = JSON.stringify({ historyLength: n });
+        await expect(loadConfig()).rejects.toMatchObject({ field: "chat.historyLength" } as Partial<ConfigError>);
+      }
+      expect(validate({ chat: {} }).chat?.historyLength).toBe(6);
+    } finally {
+      restore();
     }
-    for (const n of [101, -1]) {
-      process.env.GRESY_CHAT = JSON.stringify({ historyLength: n });
-      await expect(loadConfig()).rejects.toMatchObject({ field: "chat.historyLength" } as Partial<ConfigError>);
-    }
-    expect(validate({ chat: {} }).chat?.historyLength).toBe(6);
   });
 
   it("GRESY_CHAT (JSON) replaces the file section wholesale", async () => {

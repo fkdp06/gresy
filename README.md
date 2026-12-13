@@ -38,7 +38,7 @@ Everything runs on your machine: your documents stay in your database, embedding
   - [Ollama](https://ollama.com) with a pulled model, e.g. `ollama pull nomic-embed-text`, or
   - any OpenAI-compatible API (base URL + API key, e.g. nano-gpt.com with `BAAI/bge-m3`)
 
-That's it — gresy creates its database schema, tables and the first admin user automatically on first boot.
+Database privileges: gresy creates its schema, tables and the first admin user automatically on first boot (`databaseSchema` defaults to `public`, which every database already has — a custom schema is created if missing), so a fresh install needs a role that may `CREATE` there. On a **fresh database** the `vector` extension must already exist — gresy runs `CREATE EXTENSION IF NOT EXISTS vector`, which only a superuser can do (pgvector ships untrusted), so have a DBA pre-create it once; gresy never elevates. On a **pre-provisioned** database (DBA creates the schema, tables and extension up front) gresy still needs: `CREATE` **on the database** (its unconditional `CREATE SCHEMA IF NOT EXISTS` demands it even when the schema already exists), and the pre-created tables **owned by the server role** (`ALTER TABLE … OWNER TO <role>`) — schema init runs `ALTER TABLE` heal statements and seeds rows as that role, and tables owned by someone else fail with `permission denied`.
 
 ## Installation & first boot
 

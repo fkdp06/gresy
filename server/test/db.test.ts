@@ -141,6 +141,48 @@ describe("schema init (real DB, skips without Postgres)", () => {
     expect(perms.rows[0]?.n).toBe(1);
   }, 300000);
 
+  // regression (v0.2.1 field outage): a pre-created EMPTY schema — schema
+  // exists, no tables — must boot like any fresh database. v0.2.1 gated the
+  // created_by audit pass on schema existence, so its first statement
+  // (`SELECT alias FROM {SCHEMA}.ks`) threw 42P01 before the table-creating
+  // transaction ran; the boot failed and every systemd restart hit the same
+  // crash (92 in a row in the field).
+  it("completes on a pre-created empty schema (fresh-database shape)", async () => {
+    if (!dbUp) return;
+    const { initSchema, getPool, closePool, withTransaction } = await import("../src/db.js");
+    const { uuidv7 } = await import("../src/util/uuid7.js");
+    const empty = "gresytdb_empty_" + uuidv7().slice(0, 8); // throwaway, like SCHEMA never "public"
+    const prev = process.env.GRESY_DATABASE_SCHEMA;
+    try {
+      await withTransaction(async (client) => {
+        await client.query(`CREATE SCHEMA ${empty}`);
+      });
+      setConfig(validate({ databaseUrl: DB_URL, databaseSchema: empty }));
+      const r = await initSchema();
+      expect(r.schema).toBe(empty);
+      expect(r.seededAdmin).toBe(true);
+      const p = getPool();
+      for (const tbl of ["ks", "users", "user_permissions", "user_api_keys", "user_api_key_permissions"]) {
+        const res = await p.query("SELECT to_regclass($1) IS NOT NULL AS present", [`"${empty}"."${tbl}"`]);
+        expect(res.rows[0]?.present).toBe(true);
+      }
+      // idempotent on the now-filled schema too (audit pass runs there)
+      const r2 = await initSchema();
+      expect(r2.seededAdmin).toBe(false);
+    } finally {
+      try {
+        await withTransaction(async (client) => {
+          await client.query(`DROP SCHEMA IF EXISTS ${empty} CASCADE`);
+        });
+      } finally {
+        if (prev === undefined) delete process.env.GRESY_DATABASE_SCHEMA;
+        else process.env.GRESY_DATABASE_SCHEMA = prev;
+        setConfig(validate({ databaseUrl: DB_URL, databaseSchema: SCHEMA }));
+        await closePool().catch(() => {});
+      }
+    }
+  }, 300000);
+
   it("uuidv7 ids can be inserted into users (app-generated, no DB default)", async () => {
     if (!dbUp) return;
     const { withTransaction, closePool } = await import("../src/db.js");
