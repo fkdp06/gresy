@@ -6,6 +6,10 @@ coverage/
 *.log
 config.json
 config.jsonc
-opencode.jsonc
 LOCAL.md
+
+## OpenCode (local config, holds API keys)
+opencode.json
+opencode.jsonc
+.opencode/
 .openchamber/

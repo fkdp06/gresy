@@ -59,6 +59,11 @@ The installer asks a few questions and verifies each answer live (it re-asks wit
 **Linux** (root/sudo, systemd required):
 
 ```sh
+# download the latest release, extract it and run the installer from the extracted folder
+VER=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/fkdp06/gresy/releases/latest | sed 's|.*/tag/||')
+curl -fsSL -O "https://github.com/fkdp06/gresy/releases/download/$VER/gresy-${VER#v}-linux-x64.tar.gz"
+tar xzf "gresy-${VER#v}-linux-x64.tar.gz"
+cd "gresy-${VER#v}"
 sudo ./installer/install.sh
 ```
 
