@@ -74,4 +74,5 @@ The tag push triggers two runners (ubuntu + windows): typecheck → tests → `n
 - Postgres text/JSONB cannot store NUL — keep the sanitize path in the ingest pipeline for every input source.
 - Never log or return plaintext API keys or passwords; only hashes are stored, plaintext API keys are shown once at generation.
 - Knowledge sources are identified by `alias` everywhere (slug, unique, names the entry table); there is no separate display-name field.
+- **README.md is user-facing documentation** — write it for people installing and operating gresy: short, no architecture internals, field-debugging narratives, SQLSTATE analyses or deployment specifics. Developer/ops knowledge belongs in AGENTS.md (tracked) or LOCAL.md (gitignored, private deployments).
 - Run `npm run typecheck` and `npm test` before considering work done.

@@ -370,7 +370,29 @@ function qualifiedIndex(indexName: string): string {
 }
 
 /**
- * Zero-config Zero-config schema init (v2)::
+ * The extension-step failure to rewrite: SQLSTATE 42501 from CREATE EXTENSION
+ * itself (a missing extension under a role without the privilege). Anything
+ * else — name conflicts, unavailable extension, cascading errors — is surfaced
+ * untouched.
+ */
+function isExtensionPermissionError(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  if (code !== "42501") return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /extension/i.test(msg);
+}
+
+/** The database name out of the connection URL, for error messages (no credentials). */
+function schemaDbName(): string {
+  try {
+    return new URL(config().databaseUrl).pathname.replace(/^\//, "") || "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * Zero-config schema init:
  * CREATE SCHEMA IF NOT EXISTS, CREATE EXTENSION vector,
  * {SCHEMA}.ks / {SCHEMA}.users / {SCHEMA}.user_permissions,
  * seed the admin user + Admin permission row, repair missing entry tables.
@@ -406,7 +428,24 @@ export async function initSchema(): Promise<{ schema: string; seededAdmin: boole
   // skipped, and the init below creates every table from scratch)
   await withTransaction(async (client) => {
     await client.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)}`);
-    await client.query(`CREATE EXTENSION IF NOT EXISTS vector`);
+    try {
+      await client.query(`CREATE EXTENSION IF NOT EXISTS vector`);
+    } catch (err) {
+      // pgvector ships untrusted: only a superuser can create it. A
+      // least-privilege role on a fresh database lands here — turn the raw
+      // 42501 into the exact superuser command that fixes it. If the
+      // extension is already installed, IF NOT EXISTS is a no-op and no
+      // privilege is checked, so re-creating never bites provisioned setups.
+      if (isExtensionPermissionError(err)) {
+        throw new Error(
+          `pgvector is not installed on this database and the server role may not create extensions (pgvector is untrusted — superuser required).\n` +
+            `  Fix: connect as a superuser and run:  CREATE EXTENSION IF NOT EXISTS vector;\n` +
+            `  (in database "${schemaDbName()}", or pre-install pgvector for the whole cluster)`,
+          { cause: err },
+        );
+      }
+      throw err;
+    }
   });
 
   if (ksTableExists) await withTransaction((client) => ensureEntryAuditColumns(client, schema, usersTbl));

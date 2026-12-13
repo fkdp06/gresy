@@ -38,7 +38,7 @@ Everything runs on your machine: your documents stay in your database, embedding
   - [Ollama](https://ollama.com) with a pulled model, e.g. `ollama pull nomic-embed-text`, or
   - any OpenAI-compatible API (base URL + API key, e.g. nano-gpt.com with `BAAI/bge-m3`)
 
-Database privileges: gresy creates its schema, tables and the first admin user automatically on first boot (`databaseSchema` defaults to `public`, which every database already has — a custom schema is created if missing), so a fresh install needs a role that may `CREATE` there. On a **fresh database** the `vector` extension must already exist — gresy runs `CREATE EXTENSION IF NOT EXISTS vector`, which only a superuser can do (pgvector ships untrusted), so have a DBA pre-create it once; gresy never elevates. On a **pre-provisioned** database (DBA creates the schema, tables and extension up front) gresy still needs: `CREATE` **on the database** (its unconditional `CREATE SCHEMA IF NOT EXISTS` demands it even when the schema already exists), and the pre-created tables **owned by the server role** (`ALTER TABLE … OWNER TO <role>`) — schema init runs `ALTER TABLE` heal statements and seeds rows as that role, and tables owned by someone else fail with `permission denied`.
+Database privileges: on a fresh database the server role needs `CREATE` (gresy creates its schema, tables and the first admin user automatically; `databaseSchema` defaults to `public`, a custom schema is created if missing), and the `vector` extension must already exist — pgvector ships untrusted, so only a superuser can install it (`CREATE EXTENSION vector`); gresy never elevates. On a DBA-provisioned database (schema, tables and extension created up front) the role additionally needs `CREATE` on the database and ownership of the provisioned tables. When a privilege is missing, gresy names the denied statement and the superuser command that fixes it.
 
 ## Installation & first boot
 
@@ -112,6 +112,12 @@ cd server && node dist/main.js
 ```
 
 gresy checks its environment on boot (Postgres reachable, pgvector present, embedding provider reachable) and tells you plainly what is missing before it starts listening. Verify with `curl http://localhost:8080/health` → `{"status":"ok"}`.
+
+## Troubleshooting first boot
+
+- **`pgvector is not installed on this database and the server role may not create extensions`** — pgvector ships untrusted, so only a superuser can install it. Connect as a superuser (`sudo -u postgres psql -d <database>`) and run `CREATE EXTENSION IF NOT EXISTS vector;`, then start gresy again. This happens once per database; gresy never elevates on its own.
+- **`permission denied for database …` / `permission denied for table …` at boot** — the server role is missing `CREATE` or ownership; see [Database privileges](#requirements) above for the exact rights per setup (fresh vs DBA-provisioned).
+- **`schema init failed — relation "…" does not exist` on an empty schema** — fixed in this release; a DBA-pre-created *empty* schema used to crash the boot. Update if you provision schemas up front.
 
 > Running it as a service by hand instead: on Windows register a WinSW wrapper (`gresy-service.exe` + `gresy-service.xml` pointing at `node …\server\dist\main.js`), on Linux a systemd unit (`ExecStart=/usr/bin/node /path/to/gresy/server/dist/main.js`, `Environment=GRESY_CONFIG=/path/to/config.jsonc`). The installer does exactly this for you — Option A is the same thing with the details filled in.
 
