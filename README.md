@@ -141,6 +141,8 @@ Feeding rules, in plain words:
 - Every document has a **name** (the filename, the page URL, or the name you gave a note). A name is used **once per source**: feeding the same name again answers "document already exists" instead of silently duplicating it. To re-feed a changed document, tick **Replace** — the old version is removed and the new one ingested cleanly.
 - An interrupted feed can be **resumed**: run it again with **Skip existing** and only the missing documents are processed.
 - A feed that writes anything marks the source as updated, so the Sources list always shows when a source last changed.
+- Crawled page sources ignore session parameters (`sid`, PHP session ids), so re-crawling a site is idempotent — the same pages map to the same document names.
+- Website crawls accept a **crawl delay** (API: `crawlDelay` on the URL feed, milliseconds, default 0) to stay polite with small sites — requests are spaced at least that far apart.
 
 ## Users, roles and API keys
 
