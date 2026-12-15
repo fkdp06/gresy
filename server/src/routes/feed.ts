@@ -137,6 +137,7 @@ const FeedUrlBodySchema = FeedOptionsSchema.extend({
   urlFilter: z.array(z.string().min(1).max(500)).max(50).optional().describe("URL globs, any-of; '*' does not cross '/', '**' does; the seed is always fetched"),
   htmlFilter: z.string().min(1).max(500).optional().describe("CSS selector chain ('a -> b') scoping content extraction; Readability is bypassed when set"),
   filePassword: z.string().min(1).max(200).optional().describe("password for encrypted PDF/Word resources linked from pages"),
+  crawlDelay: z.number().int().min(0).max(60_000).optional().describe("minimum gap between crawl HTTP requests in milliseconds (default 0); use to stay under small sites' rate limits, e.g. 1000"),
 });
 
 // ---- multipart body (feed/file) --------------------------------------------------
@@ -516,6 +517,7 @@ const feedRoutes: FastifyPluginAsyncZod = async (app) => {
           urlFilter: body.urlFilter,
           htmlFilter: body.htmlFilter,
           filePassword: body.filePassword,
+          crawlDelay: body.crawlDelay,
           replace: body.replace,
           skipExisting: body.skipExisting,
           dryRun: body.dryRun,

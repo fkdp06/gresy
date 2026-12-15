@@ -133,7 +133,7 @@ const fakeEmbed = (inputs: string[], onProgress?: (d: number, t: number) => void
   return Promise.resolve(inputs.map((_, i) => [i + 1, 0, 0, 0]));
 };
 
-async function crawlViaJob(opts: { seedPath?: string; maxPages?: number; depth?: number; urlFilter?: string[]; htmlFilter?: string; failOnSkip?: boolean; dryRun?: boolean; skipExisting?: boolean }) {
+async function crawlViaJob(opts: { seedPath?: string; maxPages?: number; depth?: number; urlFilter?: string[]; htmlFilter?: string; crawlDelay?: number; failOnSkip?: boolean; dryRun?: boolean; skipExisting?: boolean }) {
   const job = createFeedJob({ kind: "url", ksId: ks.id, ksAlias: ks.alias, dryRun: opts.dryRun, triggeredBy: { id: "u1", username: "admin" } });
   const done = await runFeedJob(job, (progress) =>
     feedUrl(ks, `${base}${opts.seedPath ?? ""}`, {
@@ -142,6 +142,7 @@ async function crawlViaJob(opts: { seedPath?: string; maxPages?: number; depth?:
       depth: opts.depth,
       urlFilter: opts.urlFilter,
       htmlFilter: opts.htmlFilter,
+      crawlDelay: opts.crawlDelay,
       skipExisting: opts.skipExisting,
       tags: ["fixture"],
       actorId: "u1",
@@ -277,6 +278,20 @@ describe("feedUrl (local crawl)", () => {
     expect(second.status, `second job error: ${jobError(second)}`).toBe("done");
     expect(second.summary?.skippedExisting).toBe(3); // /listing-sid, /p/1, /p/2
     expect(dbChunkStore.insertNew).not.toHaveBeenCalled();
+  });
+
+  it("crawlDelay spaces requests", async () => {
+    vi.mocked(dbChunkStore.insertNew).mockClear();
+    const started = Date.now();
+    const job = await crawlViaJob({ crawlDelay: 300, depth: 1, maxPages: 3, urlFilter: ["**/docs/**"] });
+    expect(job.status, `job error: ${jobError(job)}`).toBe("done");
+    const elapsed = Date.now() - started;
+    // 3 pages x 300ms nominal = 900ms; CI jitter tolerance per plan: ≥ 550ms total,
+    // and the mock store is instant so wall-clock is dominated by the delays
+    expect(elapsed).toBeGreaterThanOrEqual(550);
+    // seed / + docs/a + docs/b = 3 fetches, each gated by the hook
+    expect(fetchCounts.get("/docs/a")).toBe(1);
+    expect(fetchCounts.get("/docs/b")).toBe(1);
   });
 
   it("broken links land in skippedFiles and failOnSkip fails the job", async () => {

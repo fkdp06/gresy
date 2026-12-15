@@ -78,6 +78,8 @@ interface CrawlOptions {
   filePassword?: string;
   log: (msg: string) => void;
   sitemap?: SitemapMode;
+  /** Politeness throttle: minimum gap between crawl HTTP requests in ms (default 0 = off). */
+  crawlDelay?: number;
   progress?: FeedProgress;
   /** The feeding user (audit columns, gresy ) — handed to feedDocs. */
   actorId: string;
@@ -325,6 +327,8 @@ interface CrawlSink {
   shellUrls?: string[];
 }
 
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 async function crawlWithCheerio(
   queue: RequestQueue,
   seedUrls: string[],
@@ -333,6 +337,10 @@ async function crawlWithCheerio(
 ): Promise<void> {
   const crawler = new CheerioCrawler({
     requestQueue: queue,
+    maxConcurrency: opts.crawlDelay ? 1 : undefined,
+    preNavigationHooks: opts.crawlDelay
+      ? [async () => { await sleep(opts.crawlDelay!); }]
+      : [],
     maxRequestsPerCrawl: Math.max(1, opts.maxPages),
     maxCrawlDepth: Math.max(0, opts.depth),
     additionalMimeTypes: ["text/plain", "text/markdown", "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/epub+zip", "application/zip", "application/octet-stream"],
@@ -670,6 +678,9 @@ async function crawlWithBrowser(
         maxRequestsPerCrawl: Math.max(1, opts.maxPages),
         maxCrawlDepth: Math.max(0, opts.depth),
         preNavigationHooks: [
+          async (_ctx: unknown, _gotoOptions: { waitUntil?: string; timeout?: number }) => {
+            await sleep(opts.crawlDelay ?? 0);
+          },
           (_ctx: unknown, gotoOptions: { waitUntil?: string; timeout?: number }) => {
             gotoOptions.waitUntil = "networkidle";
             gotoOptions.timeout = 30_000;
@@ -686,6 +697,9 @@ async function crawlWithBrowser(
         maxRequestsPerCrawl: Math.max(1, opts.maxPages),
         maxCrawlDepth: Math.max(0, opts.depth),
         preNavigationHooks: [
+          async (_ctx: unknown, _gotoOptions: { waitUntil?: string; timeout?: number }) => {
+            await sleep(opts.crawlDelay ?? 0);
+          },
           (_ctx: unknown, gotoOptions: { waitUntil?: string; timeout?: number }) => {
             gotoOptions.waitUntil = "networkidle2";
             gotoOptions.timeout = 30_000;
@@ -801,6 +815,9 @@ export async function crawlWebsite(seed: string, opts: CrawlOptions): Promise<Cr
   const mode: SitemapMode = opts.sitemap ?? { kind: "auto" };
   const selectorStats = { hits: 0, misses: 0 };
   const filterStats = { hits: 0, misses: 0 };
+  if (opts.crawlDelay) {
+    opts.log(`crawl delay: ${opts.crawlDelay}ms`);
+  }
   const warnHtmlFilterMisses = () => {
     if (opts.htmlFilter && filterStats.hits === 0 && filterStats.misses > 0) {
       opts.log(
@@ -860,6 +877,8 @@ export interface FeedUrlOptions {
   urlFilter?: string[];
   htmlFilter?: string;
   filePassword?: string;
+  /** Minimum gap between crawl HTTP requests in milliseconds (0/unset = off). */
+  crawlDelay?: number;
   replace?: boolean;
   /** Resume : skip documents whose source already has rows (see FeedDocsOptions). */
   skipExisting?: boolean;
@@ -910,6 +929,7 @@ export async function feedUrl(
     urlFilter: opts.urlFilter,
     htmlFilter: opts.htmlFilter,
     filePassword: opts.filePassword,
+    crawlDelay: opts.crawlDelay,
     sitemap: opts.sitemap,
     log,
     progress,
