@@ -431,6 +431,8 @@ export interface FeedUrlBody extends FeedOptionsBody {
   sitemap?: string;
   maxPages?: number;
   depth?: number;
+  /** Minimum gap between crawl HTTP requests in ms (0–60000, default 0) — stays under small sites' rate limits. */
+  crawlDelay?: number;
   /** URL globs (any-of); '*' does not cross '/', '**' does. */
   urlFilter?: string[];
   htmlFilter?: string;

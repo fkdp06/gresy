@@ -323,6 +323,7 @@ const urlForm = reactive({
   sitemap: "auto",
   maxPages: null as number | null,
   depth: null as number | null,
+  crawlDelay: null as number | null,
   urlFilter: "",
   htmlFilter: "",
   filePassword: "",
@@ -485,6 +486,7 @@ async function submitUrl(): Promise<void> {
       sitemap: sitemap && sitemap !== "auto" ? sitemap : undefined,
       maxPages: intOrNull(urlForm.maxPages),
       depth: intOrNull(urlForm.depth),
+      crawlDelay: intOrNull(urlForm.crawlDelay),
       urlFilter: parseTags(urlForm.urlFilter),
       htmlFilter: urlForm.htmlFilter.trim() || undefined,
       filePassword: urlForm.filePassword.trim() || undefined,
@@ -498,6 +500,7 @@ async function submitUrl(): Promise<void> {
       sitemap: "auto",
       maxPages: null,
       depth: null,
+      crawlDelay: null,
       urlFilter: "",
       htmlFilter: "",
       filePassword: "",
@@ -1349,6 +1352,24 @@ watch(documentsRefreshTick, () => void loadDocuments());
                                 :max="50"
                                 :use-grouping="false"
                                 placeholder="5"
+                                fluid
+                                :disabled="urlBusy"
+                              />
+                            </div>
+                            <div class="flex flex-col gap-2">
+                              <div class="field-label-row">
+                                <label for="url-crawl-delay" class="font-semibold text-sm">Crawl delay</label>
+                                <FieldTooltip
+                                  text="Minimum gap between crawl HTTP requests in ms (0–60000, server default 0) — stays polite with small sites' rate limits; also pins the crawl concurrency to 1."
+                                />
+                              </div>
+                              <InputNumber
+                                id="url-crawl-delay"
+                                v-model="urlForm.crawlDelay"
+                                :min="0"
+                                :max="60000"
+                                :use-grouping="false"
+                                placeholder="0"
                                 fluid
                                 :disabled="urlBusy"
                               />
