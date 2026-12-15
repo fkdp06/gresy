@@ -14,6 +14,7 @@ import {
   PlaywrightCrawler,
   PuppeteerCrawler,
   Request as CrawleeRequest,
+  RequestOptions,
   RequestQueue,
   RobotsTxtFile,
   Sitemap,
@@ -127,7 +128,26 @@ function normalizeSeedUrl(seed: string): string {
     throw new Error(`unsupported URL protocol '${url.protocol.replace(":", "")}' (use http or https)`);
   }
   url.hash = "";
-  return url.toString();
+  return normalizeSourceUrl(url.toString());
+}
+
+const SESSION_PARAMS = new Set(["sid", "phpsessid", "session_id", "session"]);
+
+/** Normalize a crawled URL into the idempotent source key: drop #hash and
+ * session parameters (phpBB sid, PHP session ids) so a re-crawl of the same
+ * page maps to the same write-once source name. Everything else (query args
+ * like f= / t= / start=, paths) is preserved verbatim. */
+export function normalizeSourceUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    u.hash = "";
+    for (const p of [...u.searchParams.keys()]) {
+      if (SESSION_PARAMS.has(p.toLowerCase())) u.searchParams.delete(p);
+    }
+    return u.toString();
+  } catch {
+    return url;
+  }
 }
 
 function responseStatus(response: unknown): number | undefined {
@@ -179,7 +199,7 @@ function buildDoc(
   if (page?.lang) metadata.lang = page.lang;
   const tags = unionTags(page?.tags, deps.cliTags);
   if (tags) metadata.tags = tags;
-  return { source: url, title, chunks, metadata };
+  return { source: normalizeSourceUrl(url), title, chunks, metadata };
 }
 
 function dedupeDocs(docs: LoadedDoc[]): LoadedDoc[] {
@@ -344,6 +364,10 @@ async function crawlWithCheerio(
                 strategy: "same-hostname",
                 exclude: [BINARY_LINK_RE],
                 globs: opts.urlFilter,
+                transformRequestFunction: (req) => {
+                  const normalized = normalizeSourceUrl(req.url);
+                  return { ...req, url: normalized, uniqueKey: normalized };
+                },
               });
             } else {
               opts.selectorStats.misses += 1;
@@ -353,6 +377,10 @@ async function crawlWithCheerio(
               strategy: "same-hostname",
               exclude: [BINARY_LINK_RE],
               globs: opts.urlFilter,
+              transformRequestFunction: (req) => {
+                const normalized = normalizeSourceUrl(req.url);
+                return { ...req, url: normalized, uniqueKey: normalized };
+              },
             });
           }
         }
@@ -588,6 +616,10 @@ async function handleBrowserPage(ctx: any, deps: BrowserHandlerDeps): Promise<vo
           strategy: "same-hostname",
           exclude: [BINARY_LINK_RE],
           globs: deps.urlFilter,
+          transformRequestFunction: (req: RequestOptions) => {
+            const normalized = normalizeSourceUrl(req.url);
+            return { ...req, url: normalized, uniqueKey: normalized };
+          },
         });
       } else {
         deps.selectorStats.misses += 1;
@@ -597,6 +629,10 @@ async function handleBrowserPage(ctx: any, deps: BrowserHandlerDeps): Promise<vo
         strategy: "same-hostname",
         exclude: [BINARY_LINK_RE],
         globs: deps.urlFilter,
+        transformRequestFunction: (req: RequestOptions) => {
+          const normalized = normalizeSourceUrl(req.url);
+          return { ...req, url: normalized, uniqueKey: normalized };
+        },
       });
     }
   }

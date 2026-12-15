@@ -51,11 +51,13 @@ const ks: KnowledgeSource = {
 
 let server: Server | undefined;
 let base = "";
+const fetchCounts = new Map<string, number>();
 
 beforeAll(async () => {
   resetFeedJobs();
   server = createServer((req, res) => {
     const url = req.url ?? "/";
+    fetchCounts.set(url, (fetchCounts.get(url) ?? 0) + 1);
     const send = (code: number, type: string, payload: string | Buffer) => {
       res.writeHead(code, { "Content-Type": type });
       res.end(payload);
@@ -99,6 +101,15 @@ beforeAll(async () => {
       send(200, "text/html", page(`Topic ${n}`, `
         <div class="content"><p>Post body for topic ${n} with real content worth chunking and indexing.</p></div>
         <a href="/forum">Back to forum</a>`));
+    } else if (url === "/listing-sid") {
+      send(200, "text/html", page("Listing with sid links", `
+        <p>Index page whose links carry phpBB session ids on first visit.</p>
+        <a href="/p/1?sid=abc123def456">Post one (sid variant)</a> <a href="/p/1">Post one (clean)</a>
+        <a href="/p/2?sid=abc123def456">Post two (sid variant)</a>`));
+    } else if (url.startsWith("/p/")) {
+      const n = url.split("/")[2]!.split("?")[0]!;
+      send(200, "text/html", page(`Post ${n}`, `
+        <p>Post body for page ${n} with real content worth chunking and indexing.</p>`));
     } else if (url === "/missing") {
       send(404, "text/plain", "not found");
     } else {
@@ -153,6 +164,7 @@ const mockSourcesExist = () => vi.mocked(dbChunkStore.sourcesExist!);
 
 beforeEach(() => {
   vi.mocked(dbChunkStore.insertNew).mockClear();
+  fetchCounts.clear();
   vi.mocked(dbChunkStore.insertNew).mockImplementation(async (_ks, rows) => ({ inserted: rows.length, unchanged: 0 }));
   // every crawl starts with a fresh ks: no source exists yet
   mockSourcesExist().mockClear();
@@ -241,6 +253,30 @@ describe("feedUrl (local crawl)", () => {
     const skipped = job.skippedFiles ?? [];
     expect(skipped.some((s) => s.path === `${base}/forum` && s.severity === "filtered")).toBe(true);
     expect(skipped.some((s) => s.path === `${base}/forum?start=50` && s.severity === "filtered")).toBe(true);
+  });
+
+  it("session ids are stripped from source names; the sid variant is never fetched", async () => {
+    vi.mocked(dbChunkStore.insertNew).mockClear();
+    const job = await crawlViaJob({ seedPath: "/listing-sid", urlFilter: ["**/p/**"], depth: 1, maxPages: 10 });
+    expect(job.status, `job error: ${jobError(job)}; skipped: ${JSON.stringify(job.skippedFiles)}`).toBe("done");
+    const sources = new Set(insertedRows().map((r) => r.source));
+    expect(sources.has(`${base}/p/1`)).toBe(true);
+    expect(sources.has(`${base}/p/2`)).toBe(true); // only linked via the sid variant — proves the transformed URL is still enqueued
+    expect(sources.has(`${base}/p/1?sid=abc123def456`)).toBe(false);
+    expect([...sources].every((s) => !s.includes("sid="))).toBe(true);
+    // queue-level dedupe: the sid variant was rewritten by transformRequestFunction
+    // before enqueue, so /p/1 is fetched exactly once and the variant never arrives
+    expect(fetchCounts.get("/p/1")).toBe(1);
+    expect(fetchCounts.get("/p/1?sid=abc123def456")).toBeUndefined();
+    expect(fetchCounts.get("/p/2")).toBe(1);
+    expect(fetchCounts.get("/p/2?sid=abc123def456")).toBeUndefined();
+    // re-crawl idempotency at the API level: the same clean sources are skipped as existing
+    vi.mocked(dbChunkStore.insertNew).mockClear();
+    mockSourcesExist().mockImplementation(async (_ks, sources) => new Set<string>(sources));
+    const second = await crawlViaJob({ seedPath: "/listing-sid", urlFilter: ["**/p/**"], depth: 1, skipExisting: true, maxPages: 10 });
+    expect(second.status, `second job error: ${jobError(second)}`).toBe("done");
+    expect(second.summary?.skippedExisting).toBe(3); // /listing-sid, /p/1, /p/2
+    expect(dbChunkStore.insertNew).not.toHaveBeenCalled();
   });
 
   it("broken links land in skippedFiles and failOnSkip fails the job", async () => {
