@@ -333,25 +333,7 @@ async function crawlWithCheerio(
           sink.skipped.push({ path: url, severity: "failed", reason: "likely JS-rendered shell" });
           return;
         }
-        if (opts.htmlFilter) {
-          if (page.filterMatched) {
-            opts.filterStats.hits += 1;
-          } else {
-            opts.filterStats.misses += 1;
-            sink.skipped.push({ path: url, severity: "failed", reason: `html filter '${opts.htmlFilter}' matched nothing` });
-            return;
-          }
-        }
-        if (!page.markdown.trim()) {
-          sink.skipped.push({ path: url, severity: "failed", reason: "empty" });
-          return;
-        }
-        const doc = buildDoc(url, "html", page.markdown, page, sinkDeps(opts));
-        if (!doc) {
-          sink.skipped.push({ path: url, severity: "failed", reason: "no chunks produced" });
-          return;
-        }
-        sink.docs.push(doc);
+        // discover links even from pages the htmlFilter will reject (e.g. forum listing pages)
         if (opts.followLinks !== false) {
           const selector = opts.linkSelector;
           if (selector) {
@@ -374,6 +356,25 @@ async function crawlWithCheerio(
             });
           }
         }
+        if (opts.htmlFilter) {
+          if (page.filterMatched) {
+            opts.filterStats.hits += 1;
+          } else {
+            opts.filterStats.misses += 1;
+            sink.skipped.push({ path: url, severity: "filtered", reason: `html filter '${opts.htmlFilter}' matched nothing` });
+            return;
+          }
+        }
+        if (!page.markdown.trim()) {
+          sink.skipped.push({ path: url, severity: "failed", reason: "empty" });
+          return;
+        }
+        const doc = buildDoc(url, "html", page.markdown, page, sinkDeps(opts));
+        if (!doc) {
+          sink.skipped.push({ path: url, severity: "failed", reason: "no chunks produced" });
+          return;
+        }
+        sink.docs.push(doc);
       } else if (type === "text/markdown") {
         const doc = buildDoc(url, "md", toText(body as Buffer), undefined, sinkDeps(opts));
         if (!doc) {
@@ -575,25 +576,7 @@ async function handleBrowserPage(ctx: any, deps: BrowserHandlerDeps): Promise<vo
   }
   const html = await (ctx.page as { content(): Promise<string> }).content();
   const page = extractPage(html, { filter: deps.htmlFilter });
-  if (deps.htmlFilter) {
-    if (page.filterMatched) {
-      deps.filterStats.hits += 1;
-    } else {
-      deps.filterStats.misses += 1;
-      deps.sink.skipped.push({ path: url, severity: "failed", reason: `html filter '${deps.htmlFilter}' matched nothing` });
-      return;
-    }
-  }
-  if (!page.markdown.trim()) {
-    deps.sink.skipped.push({ path: url, severity: "failed", reason: "empty after render" });
-    return;
-  }
-  const doc = buildDoc(url, "html", page.markdown, page, deps);
-  if (!doc) {
-    deps.sink.skipped.push({ path: url, severity: "failed", reason: "no chunks produced" });
-    return;
-  }
-  deps.sink.docs.push(doc);
+  // discover links even from pages the htmlFilter will reject (e.g. forum listing pages)
   if (deps.followLinks !== false) {
     const selector = deps.linkSelector;
     if (selector) {
@@ -617,6 +600,25 @@ async function handleBrowserPage(ctx: any, deps: BrowserHandlerDeps): Promise<vo
       });
     }
   }
+  if (deps.htmlFilter) {
+    if (page.filterMatched) {
+      deps.filterStats.hits += 1;
+    } else {
+      deps.filterStats.misses += 1;
+      deps.sink.skipped.push({ path: url, severity: "filtered", reason: `html filter '${deps.htmlFilter}' matched nothing` });
+      return;
+    }
+  }
+  if (!page.markdown.trim()) {
+    deps.sink.skipped.push({ path: url, severity: "failed", reason: "empty after render" });
+    return;
+  }
+  const doc = buildDoc(url, "html", page.markdown, page, deps);
+  if (!doc) {
+    deps.sink.skipped.push({ path: url, severity: "failed", reason: "no chunks produced" });
+    return;
+  }
+  deps.sink.docs.push(doc);
 }
 
 async function crawlWithBrowser(

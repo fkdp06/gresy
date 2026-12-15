@@ -215,7 +215,9 @@ export interface RunJobLogger {
 }
 
 export interface RunFeedJobOptions {
-  /**  failOnSkip: end FAILED when anything was skipped or nothing was ingested. */
+  /**  failOnSkip: end FAILED when anything was skipped or nothing was ingested.
+   *  The tally counts every skippedFiles entry regardless of severity —
+   *  "filtered" (unsupported extension, html-filter miss) fails too, by design. */
   failOnSkip?: boolean;
   /** Request-scoped pino child; jobs outlive requests, so the id travels with the record. */
   log?: RunJobLogger;

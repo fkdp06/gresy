@@ -86,6 +86,19 @@ beforeAll(async () => {
       send(200, "text/markdown", "# Guide\n\nMarkdown served over HTTP.\n\n## Section\n\nContent here.\n");
     } else if (url === "/notes.txt") {
       send(200, "text/plain", "plain notes line one\n\nplain notes line two\n");
+    } else if (url === "/forum" || url.startsWith("/forum?")) {
+      const more = url.includes("start=50");
+      send(200, "text/html", page("Forum listing", `
+        <h1>Example forum</h1>
+        <p>Board index with topic titles listed below for guests.</p>
+        <a href="/topic/1">Topic one</a> <a href="/topic/2">Topic two</a>
+        ${more ? `<a href="/topic/3">Topic three</a>` : `<a href="/forum?start=50">Next page</a>`}
+        <p>Long listing text so the page is a real page: announcements, rules and pinned threads are shown here with plenty of words to extract.</p>`));
+    } else if (url.startsWith("/topic/")) {
+      const n = url.split("/")[2];
+      send(200, "text/html", page(`Topic ${n}`, `
+        <div class="content"><p>Post body for topic ${n} with real content worth chunking and indexing.</p></div>
+        <a href="/forum">Back to forum</a>`));
     } else if (url === "/missing") {
       send(404, "text/plain", "not found");
     } else {
@@ -109,10 +122,10 @@ const fakeEmbed = (inputs: string[], onProgress?: (d: number, t: number) => void
   return Promise.resolve(inputs.map((_, i) => [i + 1, 0, 0, 0]));
 };
 
-async function crawlViaJob(opts: { maxPages?: number; depth?: number; urlFilter?: string[]; htmlFilter?: string; failOnSkip?: boolean; dryRun?: boolean; skipExisting?: boolean }) {
+async function crawlViaJob(opts: { seedPath?: string; maxPages?: number; depth?: number; urlFilter?: string[]; htmlFilter?: string; failOnSkip?: boolean; dryRun?: boolean; skipExisting?: boolean }) {
   const job = createFeedJob({ kind: "url", ksId: ks.id, ksAlias: ks.alias, dryRun: opts.dryRun, triggeredBy: { id: "u1", username: "admin" } });
   const done = await runFeedJob(job, (progress) =>
-    feedUrl(ks, base, {
+    feedUrl(ks, `${base}${opts.seedPath ?? ""}`, {
       crawler: "crawlee",
       maxPages: opts.maxPages,
       depth: opts.depth,
@@ -209,6 +222,25 @@ describe("feedUrl (local crawl)", () => {
     const page = extractPage(`<html><body><nav>junkmenu</nav><main><p>only main matters</p></main><footer>junkfoot</footer></body></html>`, { filter: "main" });
     expect(page.markdown).toContain("only main matters");
     expect(page.markdown).not.toContain("junkmenu");
+  });
+
+  it("listing pages are linked but not ingested (htmlFilter misses are filtered skips)", async () => {
+    vi.mocked(dbChunkStore.insertNew).mockClear();
+    const job = await crawlViaJob({ seedPath: "/forum", htmlFilter: "div.content", urlFilter: ["**/forum**", "**/topic/**"], depth: 2, maxPages: 20 });
+    expect(job.status, `job error: ${jobError(job)}; skipped: ${JSON.stringify(job.skippedFiles)}`).toBe("done");
+    const sources = new Set(insertedRows().map((r) => r.source));
+    // urlFilter pins the crawl to the forum section, so the inserted sources are exactly the
+    // topic pages — proves discovery ran on filter-miss listing pages AND still honors
+    // urlFilter there; /topic/3 is only linked from /forum?start=50 (pagination reached)
+    expect(sources.has(`${base}/topic/1`)).toBe(true);
+    expect(sources.has(`${base}/topic/2`)).toBe(true);
+    expect(sources.has(`${base}/topic/3`)).toBe(true);
+    expect(sources.has(`${base}/forum`)).toBe(false);
+    expect([...sources].every((s) => s.startsWith(`${base}/topic/`))).toBe(true);
+    // the listing pages themselves landed in skippedFiles with severity "filtered" (Change 4)
+    const skipped = job.skippedFiles ?? [];
+    expect(skipped.some((s) => s.path === `${base}/forum` && s.severity === "filtered")).toBe(true);
+    expect(skipped.some((s) => s.path === `${base}/forum?start=50` && s.severity === "filtered")).toBe(true);
   });
 
   it("broken links land in skippedFiles and failOnSkip fails the job", async () => {
