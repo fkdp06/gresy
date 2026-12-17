@@ -189,6 +189,19 @@ function toggleKs(alias: string, on: boolean): void {
  */
 const panelVisible = computed(() => chatVisible.value && ksList.value.length > 0);
 
+/** The alias links to the per-ks page only for roles that may open it
+ * (ks.read: Admin/Editor/Author — mirrors the server's effectiveRoleForKs
+ * from the /me snapshot; Readers and anonymous see plain text). */
+function canOpenSource(alias: string): boolean {
+  if (!auth.isAuthed) return false;
+  if (auth.isAdmin) return true;
+  return auth.permissions.some(
+    (row) =>
+      (row.ksId === null || (typeof row.ksAlias === "string" && row.ksAlias === alias)) &&
+      (row.role === "Admin" || row.role === "Editor" || row.role === "Author"),
+  );
+}
+
 /** Panel order: selected ks first, then the rest — alphabetical inside both
  * groups (the list re-sorts as toggles flip; selection state itself is the
  * ordered `selectedKs`, so the request payload is unaffected). */
@@ -702,7 +715,15 @@ onBeforeUnmount(() => {
                       :aria-label="`Include ${ks.alias} in the chat context`"
                       @update:model-value="(v: boolean) => toggleKs(ks.alias, v === true)"
                     />
-                    <span class="font-mono text-sm font-medium">{{ ks.alias }}</span>
+                    <!-- Alias links to the source page only for ks.read roles
+                         (Admin/Editor/Author); Readers and anonymous see text. -->
+                    <RouterLink
+                      v-if="canOpenSource(ks.alias)"
+                      :to="`/sources/${ks.alias}`"
+                      class="font-mono text-sm font-medium"
+                      >{{ ks.alias }}</RouterLink
+                    >
+                    <span v-else class="font-mono text-sm font-medium">{{ ks.alias }}</span>
                     <Tag v-if="ks.isPublic" value="public" severity="secondary" rounded />
                   </div>
                   <p class="text-xs break-words" style="color: var(--p-text-muted-color)">

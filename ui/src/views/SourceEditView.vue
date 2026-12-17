@@ -87,6 +87,23 @@ const stats = ref<KsStats | null>(null);
 const loading = ref(false);
 const notFound = ref(false);
 
+/** Editor rights on this ks (Admin short-circuits; otherwise a global or
+ * alias-scoped Admin/Editor row from the /me snapshot — same shape as the
+ * home panel's canOpenSource). */
+const canEditKs = computed(() => {
+  if (auth.isAdmin) return true;
+  return auth.permissions.some(
+    (row) =>
+      (row.ksId === null || (typeof row.ksAlias === "string" && row.ksAlias === alias.value)) &&
+      (row.role === "Admin" || row.role === "Editor"),
+  );
+});
+
+/** Authors cannot pass the /sources list guard — their back button goes home. */
+const backTarget = computed(() =>
+  auth.roles.includes("Admin") || auth.roles.includes("Editor") ? "/sources" : "/",
+);
+
 // ---- shared helpers ---------------------------------------------------------------
 
 function failToast(summary: string, err: unknown): void {
@@ -148,7 +165,9 @@ async function load(): Promise<void> {
     ks.value = await apiGetKs(auth.token, alias.value);
   } catch (err) {
     loading.value = false;
-    if (err instanceof ApiError && err.status === 404) notFound.value = true;
+    // 403 too: a stale /me snapshot or hand-typed URL for a ks the user
+    // cannot read — same "not found" answer as 404, no error toast.
+    if (err instanceof ApiError && (err.status === 404 || err.status === 403)) notFound.value = true;
     else failToast("Loading the source failed", err);
     return;
   }
@@ -752,7 +771,7 @@ watch(documentsRefreshTick, () => void loadDocuments());
         rounded
         aria-label="Back to sources"
         title="Back to sources"
-        @click="router.push('/sources')"
+        @click="router.push(backTarget)"
       />
       <h1 class="text-2xl sm:text-3xl font-bold" style="color: var(--p-text-color)">{{ alias || "Source" }}</h1>
     </div>
@@ -854,7 +873,8 @@ watch(documentsRefreshTick, () => void loadDocuments());
                 </template>
               </Card>
 
-              <Card>
+              <!-- Edit card: only Editor rights on this ks (Authors read, not edit). -->
+              <Card v-if="canEditKs">
                 <template #title><span class="text-base">Edit</span></template>
                 <template #content>
                   <form class="flex flex-col gap-4 max-w-2xl" @submit.prevent="saveEdit">
@@ -1867,8 +1887,10 @@ watch(documentsRefreshTick, () => void loadDocuments());
                     data-key="source"
                     paginator
                     :rows="10"
+                    sort-field="first_fed_at"
+                    :sort-order="-1"
                   >
-                    <Column header="Source">
+                    <Column header="Source" sortable field="source">
                       <template #body="{ data }">
                         <span class="font-mono text-sm block max-w-xs truncate" :title="data.source">{{ data.source }}</span>
                       </template>
@@ -1879,10 +1901,10 @@ watch(documentsRefreshTick, () => void loadDocuments());
                         <span v-else style="color: var(--p-text-muted-color)">—</span>
                       </template>
                     </Column>
-                    <Column header="Chunks" style="width: 6rem">
+                    <Column header="Chunks" sortable field="chunks" style="width: 6rem">
                       <template #body="{ data }">{{ data.chunks.toLocaleString("en-US") }}</template>
                     </Column>
-                    <Column header="Chars" style="width: 7rem">
+                    <Column header="Chars" sortable field="chars" style="width: 7rem">
                       <template #body="{ data }">{{ formatChars(data.chars) }}</template>
                     </Column>
                     <Column header="Tags" style="width: 16rem">
@@ -1903,10 +1925,10 @@ watch(documentsRefreshTick, () => void loadDocuments());
                         <span v-else style="color: var(--p-text-muted-color)">—</span>
                       </template>
                     </Column>
-                    <Column header="First fed" style="width: 8rem">
+                    <Column header="First fed" sortable field="first_fed_at" style="width: 8rem">
                       <template #body="{ data }">{{ formatDate(data.first_fed_at) }}</template>
                     </Column>
-                    <Column header="Last fed" style="width: 8rem">
+                    <Column header="Last fed" sortable field="last_fed_at" style="width: 8rem">
                       <template #body="{ data }">{{ formatDate(data.last_fed_at) }}</template>
                     </Column>
                     <Column header="Actions" style="width: 5rem">

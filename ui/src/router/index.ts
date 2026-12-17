@@ -5,7 +5,8 @@ import { useAuthStore } from "@/stores/auth";
 
 // Public home page, the profile page, the admin Users pages (/users
 // list, /users/:id edit user — Admin only) and the Manage Sources pages
-// (/sources list, /sources/:alias edit source — Admin|Editor). Unknown paths
+// (/sources list — Admin|Editor; /sources/:alias per-ks page —
+// Admin|Editor|Author, matching the server's ks.read). Unknown paths
 // fall back to home.
 const routes: RouteRecordRaw[] = [
   {
@@ -48,7 +49,9 @@ const routes: RouteRecordRaw[] = [
         path: "sources/:alias",
         name: "source-edit",
         component: () => import("@/views/SourceEditView.vue"),
-        meta: { title: "gresy — source", roles: ["Admin", "Editor"] },
+        // the list page stays Admin|Editor; this per-ks page also admits
+        // Authors (server ks.read: Admin|Editor|Author)
+        meta: { title: "gresy — source", roles: ["Admin", "Editor", "Author"] },
       },
     ],
   },
