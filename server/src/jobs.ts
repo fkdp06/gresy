@@ -180,6 +180,11 @@ class JobProgress implements FeedProgress {
   }
 
   close(): void {
+    // Failure path (ingest closes the progress right before rethrowing):
+    // whatever is still open never completed — mark it failed so a failed
+    // job's document list doesn't freeze at "running" (finish() removed every
+    // completed slot, so the success path's trailing close() is a no-op).
+    for (const { item } of this.slots.values()) item.state = FAILED;
     this.slots.clear();
   }
 

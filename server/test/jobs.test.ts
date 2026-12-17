@@ -147,6 +147,23 @@ describe("job progress adapter", () => {
     });
     expect(job.progress).toBe(100);
   });
+
+  it("a failed run marks unfinished items failed — completed ones stay done", async () => {
+    const job = createFeedJob({ kind: "file", ...ks, triggeredBy: actor });
+    await runFeedJob(job, async (progress) => {
+      progress.setTotals(3, 0, 1200);
+      const a = progress.startFile("a.md", 2, 400);
+      a.handled(2, 400); // completed before the failure
+      progress.startFile("b.md", 1, 400);
+      progress.startFile("c.md", 1, 400);
+      progress.close(); // ingest closes the progress right before rethrowing
+      throw new Error("failed to ingest 'b.md': cannot reach embedding provider");
+    });
+    expect(job.status).toBe("failed");
+    expect(job.items).toHaveLength(3);
+    expect(job.items.find((i) => i.source === "a.md")?.state).toBe("done");
+    expect(job.items.filter((i) => i.state === "failed").map((i) => i.source)).toEqual(["b.md", "c.md"]);
+  });
 });
 
 describe("registry", () => {
