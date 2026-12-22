@@ -32,7 +32,7 @@ Everything runs on your machine: your documents stay in your database, embedding
 
 ## Requirements
 
-- **Node.js** >= 20
+- **Node.js** >= 22.15
 - **PostgreSQL** with the [`pgvector`](https://github.com/pgvector/pgvector) extension installed (>= 0.5.0)
 - **An embedding provider**, reachable from the server:
   - [Ollama](https://ollama.com) with a pulled model, e.g. `ollama pull nomic-embed-text`, or
@@ -42,7 +42,7 @@ Database privileges: on a fresh database the server role needs `CREATE` (gresy c
 
 ## Installation & first boot
 
-Two ways to install: the **installer** (recommended — guided setup, runs as a service) or **manual installation** from source. Both need the [requirements](#requirements) above: Node.js ≥ 20, PostgreSQL with pgvector, and a reachable embedding provider.
+Two ways to install: the **installer** (recommended — guided setup, runs as a service) or **manual installation** from source. Both need the [requirements](#requirements) above: Node.js ≥ 22.15, PostgreSQL with pgvector, and a reachable embedding provider.
 
 ### Option A — Installer (guided, runs as a service)
 
