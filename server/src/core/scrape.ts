@@ -14,14 +14,14 @@ import {
   PlaywrightCrawler,
   PuppeteerCrawler,
   Request as CrawleeRequest,
-  RequestOptions,
+  type RequestOptions,
   RequestQueue,
   RobotsTxtFile,
   Sitemap,
   constructGlobObjectsFromGlobs,
-  filterRequestsByPatterns,
   log,
 } from "crawlee";
+import { GotScrapingHttpClient } from "@crawlee/got-scraping-client";
 import { chunkMarkdown, chunkPlain, mdTitle } from "./chunk.js";
 import { docToDoc } from "./doc.js";
 import { epubFromBuffer } from "./epub.js";
@@ -337,6 +337,9 @@ async function crawlWithCheerio(
 ): Promise<void> {
   const crawler = new CheerioCrawler({
     requestQueue: queue,
+    // v4 default client is impit; keep got-scraping's browser-like TLS/HTTP2
+    // fingerprinting so the crawl behavior matches pre-v4 gresy
+    httpClient: new GotScrapingHttpClient(),
     maxConcurrency: opts.crawlDelay ? 1 : undefined,
     preNavigationHooks: opts.crawlDelay
       ? [async () => { await sleep(opts.crawlDelay!); }]
@@ -371,7 +374,7 @@ async function crawlWithCheerio(
                 selector,
                 strategy: "same-hostname",
                 exclude: [BINARY_LINK_RE],
-                globs: opts.urlFilter,
+                include: opts.urlFilter,
                 transformRequestFunction: (req) => {
                   const normalized = normalizeSourceUrl(req.url);
                   return { ...req, url: normalized, uniqueKey: normalized };
@@ -384,7 +387,7 @@ async function crawlWithCheerio(
             await ctx.enqueueLinks({
               strategy: "same-hostname",
               exclude: [BINARY_LINK_RE],
-              globs: opts.urlFilter,
+              include: opts.urlFilter,
               transformRequestFunction: (req) => {
                 const normalized = normalizeSourceUrl(req.url);
                 return { ...req, url: normalized, uniqueKey: normalized };
@@ -623,7 +626,7 @@ async function handleBrowserPage(ctx: any, deps: BrowserHandlerDeps): Promise<vo
           selector,
           strategy: "same-hostname",
           exclude: [BINARY_LINK_RE],
-          globs: deps.urlFilter,
+          include: deps.urlFilter,
           transformRequestFunction: (req: RequestOptions) => {
             const normalized = normalizeSourceUrl(req.url);
             return { ...req, url: normalized, uniqueKey: normalized };
@@ -636,7 +639,7 @@ async function handleBrowserPage(ctx: any, deps: BrowserHandlerDeps): Promise<vo
       await ctx.enqueueLinks({
         strategy: "same-hostname",
         exclude: [BINARY_LINK_RE],
-        globs: deps.urlFilter,
+        include: deps.urlFilter,
         transformRequestFunction: (req: RequestOptions) => {
           const normalized = normalizeSourceUrl(req.url);
           return { ...req, url: normalized, uniqueKey: normalized };
@@ -678,12 +681,12 @@ async function crawlWithBrowser(
         maxRequestsPerCrawl: Math.max(1, opts.maxPages),
         maxCrawlDepth: Math.max(0, opts.depth),
         preNavigationHooks: [
-          async (_ctx: unknown, _gotoOptions: { waitUntil?: string; timeout?: number }) => {
+          async () => {
             await sleep(opts.crawlDelay ?? 0);
           },
-          (_ctx: unknown, gotoOptions: { waitUntil?: string; timeout?: number }) => {
-            gotoOptions.waitUntil = "networkidle";
-            gotoOptions.timeout = 30_000;
+          (ctx: { gotoOptions: { waitUntil?: string; timeout?: number } }) => {
+            ctx.gotoOptions.waitUntil = "networkidle";
+            ctx.gotoOptions.timeout = 30_000;
           },
         ],
         requestHandler: (ctx: any) => handleBrowserPage(ctx, { ...sinkDeps(opts), sink }),
@@ -697,12 +700,12 @@ async function crawlWithBrowser(
         maxRequestsPerCrawl: Math.max(1, opts.maxPages),
         maxCrawlDepth: Math.max(0, opts.depth),
         preNavigationHooks: [
-          async (_ctx: unknown, _gotoOptions: { waitUntil?: string; timeout?: number }) => {
+          async () => {
             await sleep(opts.crawlDelay ?? 0);
           },
-          (_ctx: unknown, gotoOptions: { waitUntil?: string; timeout?: number }) => {
-            gotoOptions.waitUntil = "networkidle2";
-            gotoOptions.timeout = 30_000;
+          (ctx: { gotoOptions: { waitUntil?: string; timeout?: number } }) => {
+            ctx.gotoOptions.waitUntil = "networkidle2";
+            ctx.gotoOptions.timeout = 30_000;
           },
         ],
         requestHandler: (ctx: any) => handleBrowserPage(ctx, { ...sinkDeps(opts), sink }),
@@ -741,9 +744,20 @@ function normalizeSitemapUrls(urls: string[]): string[] {
 
 function applyUrlFilter(urls: string[], globs: string[] | undefined): string[] {
   if (!globs || globs.length === 0) return urls;
-  const requests = urls.map((url) => new CrawleeRequest({ url }));
+  const requestOptions = urls.map((url) => ({ url }));
   const patterns = constructGlobObjectsFromGlobs(globs);
-  return filterRequestsByPatterns(requests, patterns).map((r) => r.url);
+  return filterRequestsByGlobs(requestOptions, patterns).map((r) => r.url);
+}
+
+// crawlee 4 removed filterRequestsByPatterns (it operated on Request objects);
+// filterRequestOptionsByPatterns is the options-level replacement, but it also
+// applies an enqueue strategy which gresy's standalone URL filter must not do.
+// This wrapper keeps the old behavior: include-glob match only, no strategy.
+function filterRequestsByGlobs<T extends { url: string }>(
+  options: T[],
+  patterns: { match(url: string): boolean }[],
+): T[] {
+  return options.filter((opts) => patterns.some(({ match }) => match(opts.url)));
 }
 
 async function loadSitemap(urls: string[]): Promise<string[]> {
