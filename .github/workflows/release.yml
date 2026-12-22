@@ -35,6 +35,15 @@ jobs:
           node-version: 22
           cache: npm
 
+      # Node 22 bundles npm 10.x, whose arborist crashes in #loadPeerSet
+      # ("Cannot read properties of null (reading 'edgesOut')", npm/cli#9787,
+      # fixed in npm 11.6+) on the staged --omit=dev install the installer
+      # performs (vitest's peer set + @vitejs/devtools optional peers).
+      # npm 11 requires Node >= 20.17 — fine on node 22.
+      - name: Upgrade npm (arborist edgesOut fix)
+        run: npm install -g npm@^11
+        shell: bash
+
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
