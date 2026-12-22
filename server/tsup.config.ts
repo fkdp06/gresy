@@ -18,7 +18,7 @@ export default defineConfig({
   },
   // (a probe entry is bundled ad hoc via `npx tsup --format esm src/probe.ts` when needed)
   format: ["esm"],
-  target: "node20",
+  target: "node22",
   platform: "node",
   sourcemap: true,
   clean: true,
